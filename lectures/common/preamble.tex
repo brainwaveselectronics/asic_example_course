@@ -1,0 +1,60 @@
+% =============================================================================
+% Shared Beamer preamble for the OST open-source ASIC course lecture series.
+% Every deck starts with:
+%   \documentclass[aspectratio=169]{beamer}
+%   \input{common/preamble.tex}
+% and then sets \title, \subtitle, \date before \begin{document}.
+% =============================================================================
+
+\usetheme{Warsaw}
+
+% Course color scheme: Warsaw recolored to a warm brown. The structure color
+% drives the headline/frametitle bars, blocks, itemize markers, and TOC.
+\definecolor{coursebrown}{RGB}{110,59,20}
+\usecolortheme[named=coursebrown]{structure}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+
+% Less clutter: no navigation symbols; keep Warsaw's section headline.
+\setbeamertemplate{navigation symbols}{}
+
+% Course identity (uniform across all decks)
+\author[OST]{Open-Source ASIC Design\\OST --- Ostschweizer Fachhochschule, Rapperswil}
+\institute[OST]{Croc SoC + PET-TDC lab course}
+
+% Code listings: one shared style; use language=Verilog, C, bash, or Tcl.
+% REMINDER: any frame containing a lstlisting MUST be \begin{frame}[fragile].
+\lstdefinestyle{course}{
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{coursebrown!90!black}\bfseries,
+  commentstyle=\color{gray},
+  stringstyle=\color{green!40!black},
+  showstringspaces=false,
+  breaklines=true,
+  frame=single,
+  framerule=0.3pt,
+  numbers=none,
+  columns=fullflexible,
+  keepspaces=true
+}
+\lstset{style=course}
+
+% Small helpers
+\newcommand{\labref}[1]{\textcolor{coursebrown}{\footnotesize$\rightarrow$ #1}}
+\newcommand{\repofile}[1]{\texttt{\footnotesize #1}}
+
+% TikZ styles for simple flow diagrams
+\tikzset{
+  stage/.style={draw, rounded corners=1pt, fill=coursebrown!12, minimum height=2em,
+                minimum width=6em, font=\small, align=center},
+  artifact/.style={draw, fill=orange!10, minimum height=2em,
+                   font=\small\ttfamily, align=center},
+  flow/.style={-{Stealth[length=2mm]}, thick}
+}

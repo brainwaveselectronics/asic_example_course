@@ -1,0 +1,584 @@
+\documentclass[aspectratio=169]{beamer}
+\input{common/preamble.tex}
+
+\title{Signoff: Proving the Layout Is Manufacturable and Correct}
+\subtitle{Lecture 7}
+\date{OST ASIC Course --- 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% =====================================================================
+\section{Information Loss}
+% =====================================================================
+
+\begin{frame}{What is actually inside a GDS file?}
+  \begin{itemize}
+    \item GDSII is a 1970s-era stream format: a cell hierarchy of
+          \textbf{polygons and paths}, each tagged with a (layer, datatype)
+          number pair.\footnote{\tiny GDSII stream format; see the KLayout
+          documentation, \texttt{klayout.de} (M.~Koefferlein), and
+          H.~Kaeslin, \emph{Digital Integrated Circuit Design}, Cambridge UP.}
+    \item That is \emph{all}. There is no netlist, no timing, no device
+          models, no constraints, no ``this rectangle is a clock buffer''.
+    \item The foundry receives only this file. Masks are made from
+          polygons, not from intent.
+    \item Every piece of design knowledge we accumulated -- RTL semantics,
+          bus protocol, 100 MHz constraint -- is \textbf{gone} at this point.
+  \end{itemize}
+  \vspace{0.5em}
+  \structure{Signoff = systematically rebuilding confidence that the
+  polygons still mean what we designed.}
+\end{frame}
+
+\begin{frame}{Each signoff check reconstructs one lost dimension}
+  \begin{center}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    \textbf{Lost information} & \textbf{Reconstructed by} & \textbf{Tool here} \\
+    \midrule
+    Geometry legal for the process? & DRC & KLayout + PDK deck \\
+    Devices and connectivity intact? & LVS (extraction) & not run (!) \\
+    Survives fabrication charging? & Antenna checks & OpenROAD / deck \\
+    Uniform enough to manufacture? & Density checks + fill & KLayout \\
+    Still meets timing? & Signoff STA & OpenROAD \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \vspace{0.5em}
+  \begin{itemize}
+    \item No single check proves ``correct''; each covers one failure class.
+    \item The union of the checks -- with named tools, decks and inputs --
+          is the tapeout evidence package.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+\begin{frame}{Where we are in the flow}
+  \begin{center}
+  \begin{tikzpicture}[node distance=0.3cm and 0.7cm]
+    \node[artifact] (def) {croc.def\\(routed)};
+    \node[stage, right=of def] (gds) {--gds};
+    \node[stage, right=of gds] (seal) {--seal};
+    \node[stage, right=of seal] (fill) {--fill-metal\\--fill-activ};
+    \node[artifact, right=of fill] (out) {croc.filled\\.gds.gz};
+    \node[stage, below=of out] (drc) {signoff DRC\\(KLayout)};
+    \draw[flow] (def) -- (gds);
+    \draw[flow] (gds) -- (seal);
+    \draw[flow] (seal) -- (fill);
+    \draw[flow] (fill) -- (out);
+    \draw[flow] (out) -- (drc);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item Stage 05 of the OpenROAD backend produced the final DEF and the
+          signoff timing report \repofile{openroad/reports/05\_croc.final.rpt}.
+    \item \repofile{croc/klayout/run\_finishing.sh} drives all KLayout batch
+          steps; each writes a log under \texttt{klayout/out/}.
+    \item Backend top module is \texttt{croc\_chip}: SoC plus pad
+          frame.\footnote{\tiny \repofile{croc/klayout/run\_finishing.sh};
+          Croc platform: arXiv:2502.05090, github.com/pulp-platform/croc.}
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+% =====================================================================
+\section{DRC}
+% =====================================================================
+
+\begin{frame}{Why design rules exist: each category has a physical cause}
+  \begin{center}
+  {\small
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    \textbf{Rule} & \textbf{Checks} & \textbf{Physical reason} \\
+    \midrule
+    Min width & wire/feature width & lithography resolution, line collapse \\
+    Min spacing & gap between shapes & shorts, optical proximity effects \\
+    Enclosure & metal around via/contact & mask-to-mask misalignment \\
+    Min area & tiny isolated shapes & unreliable to print and etch \\
+    Density & pattern coverage per window & CMP and etch uniformity \\
+    \bottomrule
+  \end{tabular}
+  }
+  \end{center}
+  \begin{itemize}
+    \item Rules are the foundry's contract: geometry inside the rules has
+          characterized yield; outside, all bets are off.\footnote{\tiny
+          N.~Weste, D.~Harris, \emph{CMOS VLSI Design}, Pearson (design
+          rules and manufacturing chapters); H.~Kaeslin, \emph{Digital
+          Integrated Circuit Design}, Cambridge UP.}
+    \item A DRC deck is these rules written as executable geometry
+          operations (sizing, booleans, measurements).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Router DRC vs.\ signoff DRC -- not the same check}
+  \begin{itemize}
+    \item \textbf{Router DRC} (backend stage 04, \labref{Lab 5}): OpenROAD
+          checks its own routing against the rules it models from the
+          technology LEF; violations land in
+          \repofile{openroad/reports/04\_croc\_route\_drc.rpt}.
+    \item \textbf{Signoff DRC} (\labref{Lab 6}): the PDK's own KLayout deck,
+          run on the final \emph{merged} GDS -- standard cells, SRAM macros,
+          IO cells, bond pads, seal ring, fill.
+    \item Router-clean can still fail signoff:
+    \begin{itemize}
+      \item rules not expressible in the router's LEF model,
+      \item geometry the router never saw (merged macro GDS, seal, fill),
+      \item density rules -- only meaningful on the finished die.
+    \end{itemize}
+    \item Only the signoff run approximates what the foundry will do with
+          your submission.\footnote{\tiny OpenROAD: Ajayi et al., ``Toward
+          an Open-Source Digital ASIC Flow'', DAC 2019;
+          theopenroadproject.org. PDK decks: github.com/IHP-GmbH/IHP-Open-PDK.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{The SG13G2 decks ship with the PDK -- go find them}
+  \begin{lstlisting}[language=bash]
+$ ls $KLAYOUT_PATH/tech/drc
+ihp-sg13g2.drc  run_drc.py  rule_decks/  README.md  docs/  testing/
+
+$ ls $KLAYOUT_PATH/tech/drc/rule_decks
+sg13g2_maximal.drc  antenna.drc  density.drc  layers_def.drc
+beol/  feol/  forbidden/  pin/  sg13g2_tech_default.json
+  \end{lstlisting}
+  \begin{itemize}
+    \item Full path in this repo:
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.tech/klayout/tech/drc/}.
+    \item Run via \texttt{run\_drc.py} (CLI, selectable rule tables) or
+          interactively in the KLayout GUI (Tools $\rightarrow$ DRC).
+    \item Note there are \emph{several} decks: front-end (feol), back-end
+          (beol), antenna, density -- coverage differs per deck.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+\begin{frame}{Working the marker browser}
+  \begin{itemize}
+    \item A DRC run produces a \textbf{marker database}: every violation as
+          a polygon, grouped by rule, browsable next to the layout.
+    \item Workflow: step through rule categories, zoom to markers,
+          cross-check against what you actually built.
+    \item Classify every violation, do not just count them:
+    \begin{itemize}
+      \item \emph{real} -- geometry error, must fix upstream;
+      \item \emph{expected} -- e.g.\ density fails because you skipped
+            \texttt{--fill-activ};
+      \item \emph{waivable} -- only with a written justification.
+    \end{itemize}
+    \item Run the deck on the \textbf{sealed, filled} GDS -- the bare
+          \texttt{--gds} output fails exactly the rules that seal and fill
+          exist to satisfy.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+\begin{frame}{``DRC clean'' is a three-part statement}
+  \begin{itemize}
+    \item Different decks check different rule subsets; decks evolve with
+          the PDK; the same deck gives different answers on different
+          inputs.
+    \item So a bare ``DRC clean'' claim is meaningless. Always report the
+          tuple:
+  \end{itemize}
+  \begin{center}
+    \structure{(deck name, deck/PDK version, exact input file)}
+  \end{center}
+  \begin{itemize}
+    \item In this course: deck file name + the pinned \texttt{ihp13/pdk}
+          submodule commit + \texttt{out/croc.filled.gds.gz} (or what you
+          actually checked).
+    \item This is a required line in the Lab 6 report -- and standard
+          practice in any industrial tapeout review.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+% =====================================================================
+\section{LVS}
+% =====================================================================
+
+\begin{frame}{LVS: layout versus schematic}
+  \begin{center}
+  \begin{tikzpicture}[node distance=0.35cm and 0.8cm]
+    \node[artifact] (gds) {final GDS};
+    \node[stage, right=of gds] (ext) {extract\\devices + nets};
+    \node[artifact, right=of ext] (na) {netlist A};
+    \node[artifact, below=0.7cm of gds] (src) {source netlist\\(post-PnR)};
+    \node[artifact, right=of src, xshift=3.35cm] (nb) {netlist B};
+    \node[stage, right=of na, yshift=-0.85cm] (cmp) {compare};
+    \draw[flow] (gds) -- (ext);
+    \draw[flow] (ext) -- (na);
+    \draw[flow] (src) -- (nb);
+    \draw[flow] (na) -- (cmp);
+    \draw[flow] (nb) -- (cmp);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item Extraction recognizes transistors and connectivity purely from
+          polygon overlaps -- rebuilding the netlist the GDS ``implies''.
+    \item Compare: graph equivalence plus device parameters (W/L,
+          multipliers) against the netlist you meant to build.
+    \item DRC-clean geometry can still be the \emph{wrong circuit}; only
+          LVS ties the polygons back to the netlist.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{LVS tooling in the open-source world}
+  \begin{itemize}
+    \item The IHP PDK ships a KLayout LVS deck alongside the DRC decks:
+          \repofile{...libs.tech/klayout/tech/lvs/sg13g2.lvs} with a
+          \texttt{run\_lvs.py} driver.\footnote{\tiny
+          github.com/IHP-GmbH/IHP-Open-PDK; deck paths verified in the
+          pinned \repofile{croc/ihp13/pdk} submodule.}
+    \item KLayout has a built-in netlist extractor and comparer (the same
+          engine the deck scripts use).
+    \item \texttt{netgen} is the other established open LVS tool, used
+          e.g.\ by sky130-based OpenLane flows.
+    \item Inputs needed: final GDS + a SPICE-level reference netlist of the
+          full chip (standard cells expanded to transistors, or black-boxed
+          consistently on both sides).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Honest disclosure: this course does not run LVS}
+  \begin{itemize}
+    \item Our flow ends at signoff DRC. Why is the risk \emph{reduced} here?
+    \begin{itemize}
+      \item The GDS is generated mechanically from the routed DEF plus PDK
+            cell GDS by \repofile{croc/klayout/scripts/def2stream.py} --
+            nobody hand-edits polygons.
+    \end{itemize}
+    \item Why is the risk \textbf{not zero}?
+    \begin{itemize}
+      \item layer-map or merge errors in DEF-to-GDS conversion,
+      \item stale or mismatched PDK cell versions,
+      \item seal-ring and fill insertion touching the layout \emph{after}
+            the netlist was frozen.
+    \end{itemize}
+    \item These are precisely the bug classes LVS exists to catch -- which
+          is why industry treats LVS as a mandatory, non-negotiable signoff
+          gate.
+    \item Discussion anchor in Lab 6: which checks did we run, which did we
+          skip, and what would you demand before spending mask money?
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+% =====================================================================
+\section{Antenna and ERC}
+% =====================================================================
+
+\begin{frame}{The antenna effect: damage during fabrication, not operation}
+  \begin{itemize}
+    \item Chips are built bottom-up: when metal~2 is being plasma-etched,
+          upper layers do not exist yet.
+    \item A long metal segment connected \emph{only} to a transistor gate
+          acts as a charge collector in the plasma -- with no diffusion path
+          to bleed the charge away.
+    \item The collected charge develops a voltage across the thin gate
+          oxide: threshold shifts or outright oxide breakdown, invisible in
+          any simulation.\footnote{\tiny N.~Weste, D.~Harris, \emph{CMOS
+          VLSI Design}, Pearson -- antenna rules.}
+    \item Antenna rules therefore limit the \textbf{ratio} of exposed
+          conductor area to connected gate area, per layer, at each
+          fabrication step.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Antenna fixes -- and what our flow does}
+  \begin{itemize}
+    \item \textbf{Layer hopping}: break the long wire and jump via an upper
+          layer near the gate -- the gate only sees a short stub at each
+          etch step.
+    \item \textbf{Antenna diode}: a small diode to diffusion clamps the
+          voltage; leakage in operation is negligible.
+    \item Our flow: stage 04 runs \texttt{repair\_antennas -ratio\_margin 30
+          -iterations 5}, inserting the PDK antenna cell
+          \texttt{sg13g2\_antennanp}.\footnote{\tiny
+          \repofile{croc/openroad/scripts/04\_routing.tcl}; cell
+          \texttt{sg13g2\_antennanp} in
+          \repofile{...sg13g2\_stdcell\_typ\_1p50V\_25C.lib}.}
+    \item Signoff side: the PDK ships a dedicated
+          \repofile{rule\_decks/antenna.drc} deck -- fabrication-step
+          checks on the final geometry.
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{Electrical rule checks (ERC)}
+  \begin{itemize}
+    \item ERC covers electrical soundness that pure geometry rules miss:
+    \begin{itemize}
+      \item floating gates and floating wells,
+      \item missing well / substrate taps (latch-up robustness),
+      \item shorted or unconnected power and ground nets.
+    \end{itemize}
+    \item Commercial signoff runs ERC as part of the LVS/extraction step;
+          KLayout's LVS engine can report such conditions during
+          extraction.
+    \item In our flow, ERC is only \emph{implicit}: the standard cells and
+          the generated power grid are correct by construction -- a real
+          tapeout would verify rather than assume this.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Density, Fill, Seal}
+% =====================================================================
+
+\begin{frame}{Why empty space is a manufacturing problem}
+  \begin{itemize}
+    \item \textbf{CMP} (chemical-mechanical polishing) planarizes each
+          layer: wide soft regions dish, dense regions erode -- thickness
+          depends on local pattern density.\footnote{\tiny N.~Weste,
+          D.~Harris, \emph{CMOS VLSI Design}, Pearson -- CMP and metal fill;
+          H.~Kaeslin, \emph{Digital Integrated Circuit Design}, Cambridge UP.}
+    \item Etch rates also depend on how much material is exposed nearby
+          (loading effects).
+    \item Foundries therefore impose \textbf{min/max density windows} per
+          layer -- checked by the PDK's \repofile{rule\_decks/density.drc}.
+    \item Fix: strew electrically irrelevant \textbf{fill} shapes into empty
+          regions -- on metals \emph{and} on the device layer
+          (\texttt{Activ}).
+    \item Fill is why your final GDS looks ``full'' everywhere: those
+          polygons do nothing electrically, by design.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{The finishing recipe in this course}
+  \begin{lstlisting}[language=bash]
+cd klayout
+./run_finishing.sh --gds        # DEF -> out/croc.gds.gz
+./run_finishing.sh --seal       # + seal ring -> croc.sealed.gds.gz
+./run_finishing.sh --fill-metal # M1-M5 + TopMetal1 -> croc.metfilled.gds.gz
+./run_finishing.sh --fill-activ # device-layer fill -> croc.filled.gds.gz
+  \end{lstlisting}
+  \begin{itemize}
+    \item Each step reads the previous step's output -- order matters.
+    \item The \texttt{Activ} fill pass is documented as slow (``takes a long
+          time''): start it when you can leave it running.\footnote{\tiny
+          \repofile{croc/klayout/run\_finishing.sh} help text and
+          \texttt{fill\_metal} / \texttt{fill\_activ} functions.}
+    \item Course deliverable: \texttt{--seal --fill-metal} suffices; state
+          in the report that a real tapeout runs the full fill.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+\begin{frame}{The seal ring: per-die mechanical armor}
+  \begin{itemize}
+    \item A ring of stacked metal and diffusion around the die edge:
+          crack stop during wafer dicing, barrier against moisture and
+          ionic contamination, mechanical edge protection.
+    \item It cannot be a fixed library cell -- it must match \emph{your} die
+          size, so it is \textbf{generated}:
+    \begin{itemize}
+      \item die size read from \texttt{DIEAREA} in
+            \texttt{openroad/out/croc.def},
+      \item 42\,um clearance added on each side
+            (\texttt{SEAL\_RING\_SPACE=42}),
+      \item PDK script generates it, then
+            \repofile{croc/klayout/scripts/merge\_sealring.py} merges it
+            under a new top cell \texttt{croc\_chip\_sealed}.\footnote{\tiny
+            \repofile{croc/klayout/run\_finishing.sh}
+            (\texttt{gen\_seal\_ring}, \texttt{merge\_seal\_ring}).}
+    \end{itemize}
+    \item After sealing, the ``chip'' is bigger than your floorplanned die
+          -- another reason DRC must run on the sealed GDS.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+% =====================================================================
+\section{Corners and PVT}
+% =====================================================================
+
+\begin{frame}{PVT: three knobs that move every delay}
+  \begin{itemize}
+    \item \textbf{Process}: transistors come out faster or slower than
+          nominal, wafer to wafer and lot to lot.
+    \item \textbf{Voltage}: lower supply $\rightarrow$ less drive current
+          $\rightarrow$ slower gates.
+    \item \textbf{Temperature}: typically hotter $\rightarrow$ slower
+          (at low supply voltages this can invert -- ``temperature
+          inversion'').\footnote{\tiny N.~Weste, D.~Harris, \emph{CMOS VLSI
+          Design}, Pearson -- process variation and corners.}
+    \item A \textbf{corner} is one characterized (P,\,V,\,T) point; the
+          liberty file for that corner holds the delay tables.
+    \item Strategy: bound reality with a small set of extreme corners
+          instead of simulating the continuum.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The real corners in the SG13G2 PDK}
+  \begin{center}
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    \textbf{Liberty file} & \textbf{Process} & \textbf{V} & \textbf{T} \\
+    \midrule
+    sg13g2\_stdcell\_slow\_1p08V\_125C.lib & slow & 1.08\,V & 125\,C \\
+    sg13g2\_stdcell\_slow\_1p35V\_125C.lib & slow & 1.35\,V & 125\,C \\
+    sg13g2\_stdcell\_typ\_1p20V\_25C.lib   & typ  & 1.20\,V & 25\,C \\
+    sg13g2\_stdcell\_typ\_1p50V\_25C.lib   & typ  & 1.50\,V & 25\,C \\
+    sg13g2\_stdcell\_fast\_1p32V\_m40C.lib & fast & 1.32\,V & $-40$\,C \\
+    sg13g2\_stdcell\_fast\_1p65V\_m40C.lib & fast & 1.65\,V & $-40$\,C \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Two nominal supply families (1.2\,V and 1.5\,V), each bounded
+          roughly $\pm$10\% with worst-case temperature.\footnote{\tiny
+          Directory listing of
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lib/}.}
+    \item Slow corner: low V, high T. Fast corner: high V, low T.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{What our flow actually loads -- and what it skips}
+  \begin{lstlisting}[language=Tcl]
+define_corners tt ff
+read_liberty -corner tt ${pdk_cells_lib}/sg13g2_stdcell_typ_1p20V_25C.lib
+read_liberty -corner ff ${pdk_cells_lib}/sg13g2_stdcell_fast_1p32V_m40C.lib
+  \end{lstlisting}
+  \begin{itemize}
+    \item Setup is judged at \texttt{tt}, hold at \texttt{ff} -- an
+          \emph{implementation-grade} corner set.\footnote{\tiny
+          \repofile{croc/openroad/scripts/init\_tech.tcl}; timing results in
+          \repofile{openroad/reports/05\_croc.final.rpt}.}
+    \item The worst-case \texttt{slow\_1p08V\_125C} corner is \textbf{not}
+          loaded: our 100\,MHz setup claim is optimistic for a cold, slow,
+          undervolted part.
+    \item Real signoff STA: all relevant corners (and extracted RC corners),
+          setup \emph{and} hold at each -- honest gap to name in your
+          report.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+\begin{frame}{Beyond corners: on-chip variation and derating}
+  \begin{itemize}
+    \item Corner analysis assumes the \emph{whole chip} sits at one (P,V,T)
+          point -- but two paths millimeters apart can differ: local process
+          gradients, IR drop, hot spots.
+    \item Simplest remedy: \textbf{flat derating}
+          (\texttt{set\_timing\_derate}) -- e.g.\ pessimize launch paths and
+          optimize capture paths by a few percent each way.
+    \item Industrial signoff refines this: advanced OCV tables, statistical
+          (POCV/LVF) models per cell and slew.\footnote{\tiny H.~Kaeslin,
+          \emph{Digital Integrated Circuit Design}, Cambridge UP;
+          N.~Weste, D.~Harris, \emph{CMOS VLSI Design}, Pearson.}
+    \item Conceptual takeaway: margin is a \emph{model} of ignorance --
+          every derate percent trades performance for confidence.
+    \item Our course flow applies no explicit derating -- one more entry for
+          the honest-gaps list.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Tapeout Checklist}
+% =====================================================================
+
+\begin{frame}{The tapeout checklist: checks $\times$ tools $\times$ artifacts}
+  \begin{center}
+  {\small
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    \textbf{Check} & \textbf{Tool} & \textbf{Evidence artifact} \\
+    \midrule
+    Synthesis sanity & Yosys & \texttt{croc\_synth.rpt}, \texttt{croc\_area.rpt} \\
+    Routing DRC & OpenROAD & \texttt{04\_croc\_route\_drc.rpt} \\
+    Antenna repair & OpenROAD & stage 04 log (\texttt{repair\_antennas}) \\
+    Signoff STA (tt/ff) & OpenROAD & \texttt{05\_croc.final.rpt} \\
+    DEF $\rightarrow$ GDS & KLayout & \texttt{croc.gds.gz} + \texttt{def2stream.log} \\
+    Seal + fill & KLayout & sealed/filled GDS + logs \\
+    Signoff DRC & KLayout + PDK deck & marker DB + (deck, version, input) \\
+    LVS & --- & \emph{not run: acknowledged gap} \\
+    \bottomrule
+  \end{tabular}
+  }
+  \end{center}
+  \begin{itemize}
+    \item Every row: a named tool, a named input, a file you can hand to a
+          reviewer.\footnote{\tiny Report paths:
+          \repofile{croc/yosys/reports/}, \repofile{croc/openroad/reports/},
+          \repofile{croc/klayout/out/}.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Lab 6 deliverable = a miniature tapeout package}
+  \begin{itemize}
+    \item \texttt{out/croc.gds.gz}, sealed and metal-filled, plus all logs
+          under \texttt{klayout/out/}.
+    \item Layout screenshots: cell rows, seal ring at the die edge, fill
+          polygons, one cell at full zoom.
+    \item DRC statement: deck name + PDK commit, and either ``clean'' or
+          the classified violation list.
+    \item Written answers: which signoff checks industry runs, which this
+          course ran, and why the difference is acceptable \emph{for a lab}
+          but not for mask money.
+    \item This mirrors, at small scale, what a tapeout review board asks
+          for.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+\begin{frame}{From lab exercise to real silicon}
+  \begin{itemize}
+    \item This is not a toy pipeline: Croc was first taped out in Nov 2024
+          (chip \emph{MLEM}) and silicon-verified in early
+          2026.\footnote{\tiny Croc platform paper, arXiv:2502.05090;
+          github.com/pulp-platform/croc.}
+    \item ETH's open-source VLSI course run: 65 students, 33 projects, 30
+          manufacturable layouts, 5 student designs
+          fabricated.\footnote{\tiny arXiv:2606.25673; course material at
+          vlsi.ethz.ch (CC BY); SwissChips: swisschips.ethz.ch.}
+    \item Tiny Tapeout runs community shuttles on the same IHP SG13G2
+          process -- for current conditions see tinytapeout.com, with the
+          date you looked.
+    \item Closing thought: signoff is not bureaucracy. It is the only
+          moment the polygons are forced to answer for the design intent.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section*{References}
+% =====================================================================
+
+\begin{frame}[allowframebreaks]{References}
+  \begin{thebibliography}{99}
+    \bibitem{kaeslin} H.~Kaeslin, \emph{Digital Integrated Circuit Design:
+      From VLSI Architectures to CMOS Fabrication}, Cambridge University
+      Press.
+    \bibitem{weste} N.~Weste, D.~Harris, \emph{CMOS VLSI Design: A Circuits
+      and Systems Perspective}, Pearson.
+    \bibitem{croc} P.~Scheffler et al., ``Croc: An End-to-End Open-Source
+      Extensible RISC-V MCU Platform to Democratize Silicon'',
+      arXiv:2502.05090; github.com/pulp-platform/croc.
+    \bibitem{ethcourse} ETH Zurich open-source VLSI course experience,
+      arXiv:2606.25673; course wiki: vlsi.ethz.ch (CC BY).
+    \bibitem{openroad} T.~Ajayi et al., ``Toward an Open-Source Digital
+      ASIC Flow'', Proc.\ DAC 2019; theopenroadproject.org.
+    \bibitem{ihppdk} IHP Open PDK (SG13G2 130\,nm BiCMOS), including KLayout
+      DRC/LVS decks: github.com/IHP-GmbH/IHP-Open-PDK.
+    \bibitem{klayout} M.~Koefferlein, KLayout layout viewer and editor:
+      klayout.de.
+    \bibitem{iic} H.~Pretl et al., IIC-OSIC-TOOLS container (JKU):
+      github.com/iic-jku/IIC-OSIC-TOOLS.
+    \bibitem{yosys} C.~Wolf et al., Yosys open synthesis suite:
+      yosyshq.net.
+    \bibitem{tt} Tiny Tapeout community shuttle program: tinytapeout.com.
+    \bibitem{swisschips} SwissChips initiative (CSEM/EPFL/ETH, SERI-funded):
+      swisschips.ethz.ch.
+    \bibitem{repo} Course repository files cited inline as
+      \repofile{croc/...}: pinned \texttt{croc} submodule with the IHP PDK,
+      OpenROAD scripts, and KLayout finishing scripts.
+  \end{thebibliography}
+\end{frame}
+
+\end{document}

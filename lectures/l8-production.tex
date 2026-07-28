@@ -1,0 +1,640 @@
+\documentclass[aspectratio=169]{beamer}
+\input{common/preamble.tex}
+
+\title{Production: Masks, Wafers, Packages, Test --- and Your Shuttle}
+\subtitle{Lecture 8}
+\date{OST ASIC Course --- 2026}
+
+\begin{document}
+
+\frame{\titlepage}
+
+\begin{frame}{Where we are}
+  \begin{itemize}
+    \item Lab 6 ended with \texttt{out/croc.gds.gz}: sealed, filled, signoff-DRC-checked.
+    \item Everything up to now ran inside one Docker image on your laptop.
+    \item Today: what happens \emph{after} the upload --- the part you cannot
+          script.
+    \item Masks $\rightarrow$ wafers $\rightarrow$ test $\rightarrow$ dicing
+          and packaging $\rightarrow$ shuttles $\rightarrow$ bring-up.
+  \end{itemize}
+  \vspace{0.5em}
+  \tableofcontents[hideallsubsections]
+\end{frame}
+
+% =========================================================================
+\section{From GDS to Masks}
+% =========================================================================
+
+\begin{frame}{What the fab actually receives}
+  \begin{itemize}
+    \item Your GDS is ``one flat truth: geometry per mask layer, nothing
+          else'' --- no logic, no timing, no netlist.\footnote{\tiny
+          \repofile{labs/lab6-signoff-tapeout.md}, ``DEF $\rightarrow$ GDS merge''.}
+    \item That is exactly why signoff (DRC, density, seal ring, fill) had to
+          happen \emph{before} handoff. \labref{Lab 6}
+    \item ``Tapeout'': historically, shipping the pattern data on magnetic
+          tape; today, a checksummed upload to the foundry or shuttle
+          aggregator.
+    \item The foundry re-runs its own rule decks and density checks, then
+          adds foundry-side structures (alignment marks, test patterns,
+          scribe-lane content).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Mask data preparation and mask writing}
+  \begin{itemize}
+    \item Mask writers do not draw polygons: the GDS is \emph{fractured}
+          into elementary trapezoids/rectangles the writer can flash
+          (mask data preparation).\footnote{\tiny Weste \& Harris,
+          \emph{CMOS VLSI Design}, fabrication chapter.}
+    \item At advanced nodes, heavy optical proximity correction (OPC)
+          distorts the drawn shapes first; at a 130\,nm-class node the
+          corrections are comparatively mild.
+    \item A mask (photomask): a quartz plate with a patterned chrome layer,
+          written serially by an e-beam or laser writer --- hours per plate.
+    \item Every mask is then \emph{inspected} against the intended pattern
+          and, where possible, \emph{repaired}; a pellicle keeps particles
+          out of the focal plane.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The reticle}
+  \begin{itemize}
+    \item Modern lithography projects the mask image \emph{reduced}
+          (typically 4x--5x) onto the wafer; the projected mask is called
+          the \emph{reticle}.\footnote{\tiny Kaeslin, \emph{Digital
+          Integrated Circuit Design}, CMOS fabrication chapters.}
+    \item The reticle field can hold one large die --- or \emph{many small
+          dice}. Remember this: it is the entire basis of multi-project
+          wafers (Section 5).
+    \item One mask per patterning step; a full flow needs tens of them ---
+          the \emph{mask set}.
+    \item Layer-to-layer \emph{overlay} must be a small fraction of the
+          minimum feature size, which is why every mask carries alignment
+          marks.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Why mask sets cost real money --- even at mature nodes}
+  \begin{itemize}
+    \item Each plate: serial precision writing, inspection, repair,
+          metrology. Multiply by tens of layers.
+    \item Mask-set cost is the dominant \emph{non-recurring engineering}
+          (NRE) item of fabrication: paid once per design, independent of
+          volume.\footnote{\tiny Kaeslin, \emph{Digital Integrated Circuit
+          Design}, economics of fabrication.}
+    \item Public sources put mature-node full mask sets at the order of
+          tens of thousands of USD, and leading-edge sets orders of
+          magnitude higher --- treat any specific figure as
+          date-and-source-dependent, and quote it as such.
+    \item Consequence: low-volume and educational designs must \emph{share}
+          a mask set. That is what a shuttle is.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Lithography and the Wafer}
+% =========================================================================
+
+\begin{frame}{Optical lithography at a 130 nm-class node}
+  \begin{itemize}
+    \item Critical layers are typically exposed with deep-UV (DUV) steppers
+          or step-and-scan tools --- KrF excimer laser sources at 248\,nm
+          are the classic choice for this node class; coarser layers can
+          use older i-line (365\,nm) tools.\footnote{\tiny Weste \& Harris,
+          \emph{CMOS VLSI Design}, lithography section; Kaeslin, CMOS
+          fabrication chapters.}
+    \item Resolution scales as $R = k_1 \lambda / \mathrm{NA}$ --- printing
+          130\,nm features with 248\,nm light is routine engineering, not
+          heroics (unlike the leading edge).
+    \item The stepper exposes one reticle field, then \emph{steps} to the
+          next position --- repeating the field across the whole wafer.
+    \item Overlay and focus are measured continuously; lithography is the
+          single most expensive process step class in the line.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{One layer = one pattern-transfer cycle}
+  \begin{center}
+  \begin{tikzpicture}[node distance=0.45cm and 0.45cm]
+    \node[stage] (coat) {coat\\photoresist};
+    \node[stage, right=of coat] (expose) {expose\\(reticle, DUV)};
+    \node[stage, right=of expose] (dev) {develop\\resist};
+    \node[stage, right=of dev] (etch) {etch \emph{or}\\implant};
+    \node[stage, right=of etch] (strip) {strip\\resist};
+    \draw[flow] (coat) -- (expose);
+    \draw[flow] (expose) -- (dev);
+    \draw[flow] (dev) -- (etch);
+    \draw[flow] (etch) -- (strip);
+    \draw[flow] (strip.south) -- ++(0,-0.7) -| node[below, pos=0.25, font=\small]
+      {next mask layer --- repeated tens of times per wafer} (coat.south);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item The resist image is a \emph{stencil}: it decides where the etch
+          removes material or where the implanter dopes the silicon.
+    \item Interleaved with deposition (oxides, poly, metals) and thermal
+          steps (anneals); a full flow takes weeks of calendar time.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{FEOL: building the transistors}
+  Front-end-of-line --- everything up to and including the devices:
+  \begin{itemize}
+    \item \textbf{Isolation:} shallow trench isolation (STI) separates
+          active areas (the \texttt{Activ} layer whose density Lab 6's fill
+          step balanced). \labref{Lab 6}
+    \item \textbf{Wells:} n-well/p-well implants define where PMOS and NMOS
+          can live.
+    \item \textbf{Gate stack:} SG13G2 grows \emph{two} gate oxides --- thin
+          for the 1.2\,V core logic, thick for 3.3\,V I/O devices ---
+          then patterns the poly gates.\footnote{\tiny
+          \repofile{croc/ihp13/pdk/README.md} (SG13G2 process description);
+          github.com/IHP-GmbH/IHP-Open-PDK.}
+    \item \textbf{Implants and anneal:} source/drain doping, activated by
+          rapid thermal annealing; silicide lowers contact resistance.
+    \item SG13G2 is BiCMOS: the same FEOL also builds SiGe:C bipolar
+          transistors (up to 350\,GHz $f_T$) --- unused by our digital flow.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{BEOL: wiring it up --- the SG13G2 stack}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{center}
+      \begin{tikzpicture}[x=0.52cm, y=0.40cm, font=\tiny]
+        % substrate + FEOL
+        \fill[gray!25] (0,0) rectangle (10,1.4);
+        \node at (5,0.7) {substrate + FEOL (wells, STI, gates, implants)};
+        \visible<2->{
+          % contacts
+          \fill[gray!70] (1.2,1.4) rectangle (1.5,1.8);
+          \fill[gray!70] (4.8,1.4) rectangle (5.1,1.8);
+          \fill[gray!70] (8.2,1.4) rectangle (8.5,1.8);
+          % thin metals M1..M5
+          \fill[orange!45] (0.4,1.8) rectangle (9.6,2.2);
+          \fill[orange!45] (0.4,2.5) rectangle (9.6,2.9);
+          \fill[orange!45] (0.4,3.2) rectangle (9.6,3.6);
+          \fill[orange!45] (0.4,3.9) rectangle (9.6,4.3);
+          \fill[orange!45] (0.4,4.6) rectangle (9.6,5.0);
+          % vias
+          \fill[gray!70] (2.6,2.2) rectangle (2.9,2.5);
+          \fill[gray!70] (6.4,2.9) rectangle (6.7,3.2);
+          \fill[gray!70] (3.6,3.6) rectangle (3.9,3.9);
+          \fill[gray!70] (7.2,4.3) rectangle (7.5,4.6);
+          \node[right] at (10.1,3.4) {Metal1--Metal5 (thin)};
+        }
+        \visible<3->{
+          % MIM
+          \fill[blue!35] (5.6,5.15) rectangle (8.4,5.35);
+          \node[right] at (10.1,5.25) {MIM (caps)};
+          % thick metals
+          \fill[gray!70] (2.0,5.0) rectangle (2.4,5.6);
+          \fill[orange!65] (0.4,5.6) rectangle (9.6,6.5);
+          \fill[gray!70] (5.0,6.5) rectangle (5.5,7.1);
+          \fill[orange!65] (0.4,7.1) rectangle (9.6,8.4);
+          \node[right] at (10.1,6.05) {TopMetal1 (2 um)};
+          \node[right] at (10.1,7.75) {TopMetal2 (3 um)};
+        }
+        \visible<4->{
+          % passivation with pad opening
+          \fill[blue!12] (0,8.4) rectangle (6.8,9.0);
+          \fill[blue!12] (8.6,8.4) rectangle (10,9.0);
+          \node[right] at (10.1,8.7) {passivation};
+          \node at (7.7,8.7) {pad};
+        }
+      \end{tikzpicture}
+      \end{center}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \begin{itemize}
+        \item<2-> Back-end-of-line: contacts, then alternating metal /
+              via / dielectric layers.
+        \item<2-> SG13G2: \textbf{5 thin metals} for cell-level
+              routing.\footnote{\tiny \repofile{croc/ihp13/pdk/README.md}:
+              ``5 thin metal layers, two thick metal layers (2 and 3 um
+              thick) and a MIM layer''.}
+        \item<3-> \textbf{2 thick top metals} (2\,um, 3\,um): power grid,
+              clock trunks, RF inductors; plus a MIM capacitor layer.
+        \item<4-> Passivation seals the chip; openings expose only the bond
+              pads --- what the pad frame of \texttt{croc\_chip} connects to.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Who fabricates SG13G2: IHP, Frankfurt (Oder)}
+  \begin{itemize}
+    \item IHP --- Leibniz Institute for High Performance Microelectronics,
+          Frankfurt (Oder), Germany --- runs its own pilot line and
+          fabricates SG13G2 on 200\,mm wafers.\footnote{\tiny
+          www.ihp-microelectronics.com; \repofile{labs/README.md}.}
+    \item The open-source PDK you used is derived from IHP's production
+          kit; the process itself ``has been used to create many designs
+          \ldots manufactured in significant quantities''.\footnote{\tiny
+          \repofile{croc/ihp13/pdk/README.md}; github.com/IHP-GmbH/IHP-Open-PDK
+          (Apache-2.0).}
+    \item Open release funded by German public projects (IHP Open130-G2,
+          FMD-QNC) --- open PDKs are policy, not accident.
+    \item So the liberty file, DRC deck and seal-ring generator from Labs
+          5--6 describe a real, running line --- not a toy model.
+          \labref{Lab 6}
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Test: From Wafer Probing to DPPM}
+% =========================================================================
+
+\begin{frame}{Process control: scribe-line structures (PCM)}
+  \begin{itemize}
+    \item The scribe lanes between dice are not wasted: the foundry fills
+          them with \emph{process control monitors} --- single transistors,
+          contact/via chains, resistors, ring oscillators.\footnote{\tiny
+          Kaeslin, \emph{Digital Integrated Circuit Design}, on process
+          monitoring and acceptance; Weste \& Harris, \emph{CMOS VLSI
+          Design}.}
+    \item Measured on every wafer at several sites: threshold voltages,
+          sheet resistances, oscillator frequency.
+    \item This is \emph{wafer acceptance}: does the wafer sit inside the
+          process corners the PDK promised?
+    \item Those corners are exactly what your liberty files encode --- the
+          typical corner you analyzed is a \emph{measured, maintained}
+          statement about this line.\footnote{\tiny
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/}\allowbreak\repofile{lib/sg13g2\_stdcell\_typ\_1p50V\_25C.lib}.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Wafer probing and known-good die}
+  \begin{itemize}
+    \item Before dicing, a \emph{probe card} lands needles on each die's
+          pads; automated test equipment runs a (short, cheap) test program:
+          wafer sort.
+    \item Result: a \emph{wafer map} --- pass/fail per die position
+          (historically an ink dot on the failures).
+    \item \emph{Known-good die} (KGD): a die verified \emph{before}
+          packaging. Matters whenever packaging is expensive relative to
+          the die, or dice are combined (multi-chip modules, chip-on-board).
+    \item Wafer test is limited: probing supports lower speeds and pin
+          counts than a soldered package --- so it filters, it does not
+          fully qualify.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Yield: the economic quantity}
+  \begin{itemize}
+    \item Random defects (particles, shorts, opens) kill dice. Simplest
+          model --- Poisson: $Y = e^{-A \cdot D_0}$ with die area $A$ and
+          defect density $D_0$; refined models (Murphy, negative binomial)
+          add clustering.\footnote{\tiny Kaeslin, \emph{Digital Integrated
+          Circuit Design}; Weste \& Harris, \emph{CMOS VLSI Design}, yield
+          models.}
+    \item Illustration (Poisson, \emph{illustrative} $D_0 = 0.5$ defects/cm$^2$):
+  \end{itemize}
+  \begin{center}
+    \begin{tabular}{@{}rrr@{}}
+      \toprule
+      Die area & $A \cdot D_0$ & Yield $e^{-A D_0}$ \\
+      \midrule
+      1 mm$^2$   & 0.005 & $\sim$99.5\,\% \\
+      10 mm$^2$  & 0.05  & $\sim$95\,\% \\
+      100 mm$^2$ & 0.5   & $\sim$61\,\% \\
+      400 mm$^2$ & 2.0   & $\sim$14\,\% \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Yield falls \emph{exponentially} with area: small dice (like a
+          shuttle tile) are almost free of random-defect risk; large dice
+          pay dearly.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Final test, quality, and DPPM}
+  \begin{itemize}
+    \item After packaging: \emph{final test} on automated test equipment ---
+          now at full speed, full pin count, controlled temperature.
+    \item Optional \emph{burn-in} (elevated voltage/temperature) screens
+          infant mortality --- the left edge of the bathtub curve.
+    \item Escapes that still reach customers are counted in \textbf{DPPM}
+          --- defective parts per million shipped; automotive and medical
+          buyers specify single- to double-digit DPPM
+          targets.\footnote{\tiny Weste \& Harris, \emph{CMOS VLSI
+          Design}, on manufacturing test; Kaeslin, \emph{Digital
+          Integrated Circuit Design}.}
+    \item Test quality is designed in, not bolted on: scan chains, BIST,
+          test coverage --- a whole discipline (design-for-test) this course
+          only waves at.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Dicing and Packaging}
+% =========================================================================
+
+\begin{frame}{Dicing: what the seal ring was for}
+  \begin{itemize}
+    \item The wafer is mounted on adhesive tape in a frame, then a diamond
+          saw (or laser) cuts along the scribe lanes.
+    \item Sawing is violent at the microscale: chipping and micro-cracks
+          propagate from the cut edge into the die.
+    \item The \textbf{seal ring} you generated in Lab 6 ``mechanically
+          protects the chip when the wafer is sawn apart and keeps moisture
+          out of the edges''.\footnote{\tiny
+          \repofile{labs/lab6-signoff-tapeout.md}, seal ring definition.}
+          \labref{Lab 6}
+    \item That is why it must surround the die completely, per PDK rules ---
+          and why DRC on the unsealed GDS reports exactly the violations
+          the seal step exists to fix.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Die attach and wire bonding}
+  \begin{itemize}
+    \item The singulated die is glued (or soldered) onto a leadframe or
+          substrate: \emph{die attach}.
+    \item \emph{Wire bonding}: a fine gold, aluminum or copper wire is
+          welded from each bond pad to its package lead (ball or wedge
+          bonds) --- still the dominant technique for low-cost
+          packages.\footnote{\tiny Kaeslin, \emph{Digital Integrated
+          Circuit Design}, packaging chapter; Weste \& Harris, \emph{CMOS
+          VLSI Design}.}
+    \item Alternative for high pin counts and speed: \emph{flip-chip} ---
+          solder bumps on the die face, die mounted upside down.
+    \item The pads the bonder needs are what the \texttt{croc\_chip} pad
+          frame (backend top module: SoC + pad frame) provides --- ESD
+          structures, drivers, and metal large enough to hit with a wire.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Package families you will actually meet}
+  \begin{center}
+    \begin{tabular}{@{}llll@{}}
+      \toprule
+      Package & Mounting & Typical use & Notes \\
+      \midrule
+      DIP & through-hole & education, breadboards & big, slow, friendly \\
+      QFN & SMD, leadframe & most small ASICs & good thermal/parasitics \\
+      Chip-on-board & bare die on PCB & cost-driven volume & needs KGD, epoxy blob \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item The package is an electrical component: lead inductance, thermal
+          resistance, and pin count all constrain the chip.
+    \item For a research or shuttle chip, the practical question is simpler:
+          what can the service actually deliver, bonded and mounted?
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{What Tiny Tapeout delivers}
+  \begin{itemize}
+    \item Your design becomes one \emph{tile} on a shared die; the die is
+          packaged and mounted on a carrier/demo board whose firmware
+          selects which tile is active.\footnote{\tiny tinytapeout.com ---
+          check the current round's board and interface documentation.}
+    \item Every tile sees the same fixed interface --- your Lab 6 pin
+          budget mapped the TDC onto it: \labref{Lab 6}
+  \end{itemize}
+\begin{lstlisting}[language=Verilog]
+module tt_um_yourname_tdc (
+  input  wire       clk,      // shared tile clock
+  input  wire       rst_n,    // active-low reset
+  input  wire [7:0] ui_in,    // e.g. 4 TDC event inputs
+  output wire [7:0] uo_out,   // e.g. coincidence flag, status
+  inout  wire [7:0] uio       // e.g. serial register access
+);
+\end{lstlisting}
+  \begin{itemize}
+    \item No OBI, no CVE2, no interrupt controller on the tile: whatever
+          the bus did must be re-provided serially over these pins.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Multi-Project Wafers and University Shuttles}
+% =========================================================================
+
+\begin{frame}{The MPW idea: share the reticle, share the NRE}
+  \begin{itemize}
+    \item Recall: the mask set is the dominant NRE, and the reticle field
+          can hold many small dice.
+    \item A \emph{multi-project wafer} (MPW) run tiles one reticle with
+          designs from many customers; each pays roughly its area fraction
+          of the shared mask + lot cost.\footnote{\tiny Kaeslin,
+          \emph{Digital Integrated Circuit Design}, economics of
+          fabrication; academic MPW services date back to the early 1980s
+          (MOSIS in the USA; Europractice in Europe,
+          europractice-ic.com).}
+    \item The trade: fixed shuttle dates, small quantities (tens of dice),
+          no process customization --- fine for prototypes and teaching,
+          useless for volume.
+    \item IHP itself offers MPW runs on SG13G2, and Tiny Tapeout aggregates
+          even smaller designs onto shared SG13G2
+          dice.\footnote{\tiny www.ihp-microelectronics.com (MPW service);
+          tinytapeout.com.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The ETH path: proof that students reach silicon}
+  \begin{itemize}
+    \item ETH Zurich's open-source VLSI course run: 65 students, 33
+          projects, 30 manufacturable layouts --- and 5 student designs
+          actually fabricated.\footnote{\tiny arXiv:2606.25673 (ETH
+          open-source VLSI course report); course wiki vlsi.ethz.ch (CC BY).}
+    \item The platform you used all semester went the same way: Croc was
+          first taped out in November 2024 as the chip \emph{MLEM} and
+          verified in silicon in early 2026.\footnote{\tiny
+          \repofile{labs/README.md}; Croc platform paper arXiv:2502.05090;
+          github.com/pulp-platform/croc.}
+    \item Swiss context: the SwissChips initiative (CSEM/EPFL/ETH,
+          SERI-funded) supports academic access to
+          fabrication.\footnote{\tiny swisschips.ethz.ch.}
+    \item Nothing between your Lab 6 GDS and such a run is conceptually
+          new --- only scheduling, money, and review.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Tiny Tapeout rounds --- and the course quoting policy}
+  \begin{itemize}
+    \item Tiny Tapeout runs regular shuttle rounds on IHP SG13G2 --- the
+          same process, PDK, and (in part) toolchain you used.\footnote{\tiny
+          tinytapeout.com; github.com/IHP-GmbH/IHP-Open-PDK.}
+    \item Rounds differ: tile counts, deadlines, prices, board revisions
+          all change per round.
+    \item \textbf{Course policy:} never quote a remembered price or
+          deadline. Your Lab 6 plan cites
+          \emph{tinytapeout.com, with the date you looked} --- and nothing
+          else.\footnote{\tiny \repofile{labs/lab6-signoff-tapeout.md},
+          tapeout-plan task 5.} \labref{Lab 6}
+    \item Same habit for any vendor data: a price without a date and source
+          is not an engineering input.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Two routes for your TDC}
+  \begin{center}
+    \begin{tabular}{@{}p{0.24\textwidth}p{0.34\textwidth}p{0.34\textwidth}@{}}
+      \toprule
+       & Tiny Tapeout tile & University shuttle (full chip) \\
+      \midrule
+      What ships & TDC core, re-wrapped & whole Croc-with-TDC \\
+      Interface & fixed 19-pin tile & your own pad frame \\
+      Bus access & serial scheme replaces OBI & OBI + CVE2 as in Lab 4 \\
+      Re-verify & new top level, new TB & Lab 2--4 TBs still apply \\
+      Cost model & fraction of a shared die & fraction of an MPW reticle \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Lab 6's closing question is exactly this comparison: which parts
+          of your plan change, which stay?\footnote{\tiny
+          \repofile{labs/lab6-signoff-tapeout.md}.} \labref{Lab 6}
+    \item Modular design is what makes the left column cheap: counter,
+          synchronizers, FIFO, coincidence logic stay byte-identical.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Silicon Bring-Up}
+% =========================================================================
+
+\begin{frame}{First power-on discipline}
+  \begin{itemize}
+    \item Before power: visual inspection, then measure supply-rail
+          resistance --- a solder bridge found now costs nothing.
+    \item First power: current-limited bench supply, expected current
+          estimated \emph{beforehand}; watch the meter, not the LEDs.
+    \item Then one variable at a time: supply OK $\rightarrow$ clock
+          present $\rightarrow$ reset released $\rightarrow$ lowest-level
+          digital sign of life.
+    \item For Croc that lowest level is precise: boot is JTAG-only, so the
+          first proof of life is reading the JTAG IDCODE
+          (\texttt{32'h1C0C\_5DB3}).\footnote{\tiny
+          \repofile{croc/README.md}: bootmodes and JTAG ID code.}
+    \item Log everything. A bring-up notebook is a lab notebook.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Your bring-up plan, concretely (Lab 6)}
+  \begin{itemize}
+    \item The Lab 6 deliverable already \emph{is} a bring-up plan: pin
+          budget, logic changes, verification plan, demo, cost and
+          schedule.\footnote{\tiny \repofile{labs/lab6-signoff-tapeout.md},
+          tapeout-plan tasks 1--5.} \labref{Lab 6}
+    \item The demo question is the important one: \emph{who} generates the
+          event pulses, \emph{what} do you measure, \emph{which number}
+          proves the chip works?
+    \item Hint from the lab sheet: your Lab 4 phase-2 \emph{self-calibrated
+          coincidence window} translates directly --- drive two tile inputs
+          with a known delay, read the measured window back.
+          \labref{Lab 4}
+    \item A bring-up demo that needs no external instruments on day one
+          (chip measures itself) is worth designing for.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Calibration: silicon will not match the liberty file}
+  \begin{itemize}
+    \item Your design numbers came from the typical corner: e.g.\ the
+          \texttt{sg13g2\_dlygate4sd3\_1} delay cell at $\sim$257\,ps
+          (min-slew, min-load rise delay).\footnote{\tiny
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/}\allowbreak\repofile{lib/sg13g2\_stdcell\_typ\_1p50V\_25C.lib},
+          7x7 NLDM tables.}
+    \item Real dice sit somewhere else in the process spread, at your
+          voltage and temperature --- per-tap delay varies with PVT, which
+          is \emph{why} calibration is a first-class feature, not a
+          patch.\footnote{\tiny \repofile{labs/lab7-fine-tdl.md}.}
+    \item Lab 7's code-density method needs only uncorrelated hits: histogram
+          the tap codes, derive per-tap bin widths --- it runs unchanged
+          against real silicon. \labref{Lab 7}
+    \item Rule of thumb for any measurement ASIC: \emph{measure} your
+          reference on-chip; never assume the datasheet delay.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Full circle: what you actually did}
+  \begin{center}
+    \begin{tabular}{@{}llc@{}}
+      \toprule
+      Topic (lectures) & What you did & Lab \\
+      \midrule
+      Open toolchain, containerized flow & Docker image up, first build & 1 \\
+      RTL design and simulation & TDC core in Verilator & 2 \\
+      Bus protocols, SoC integration & OBI subordinate at \texttt{0x2000\_0000} & 3 \\
+      Firmware, interrupts & coincidence IRQ (fast irq 20--23) & 4 \\
+      Synthesis, place and route & Yosys + OpenROAD at 100 MHz & 5 \\
+      Signoff, manufacturing handoff & seal, fill, DRC, tapeout plan & 6 \\
+      Fine time resolution, calibration & delay-line TDL (optional) & 7 \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Every stage ran in one pinned open environment on the open IHP
+          PDK.\footnote{\tiny \repofile{labs/README.md};
+          github.com/iic-jku/IIC-OSIC-TOOLS (H. Pretl, JKU).}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Closing: your GDS is real}
+  \begin{itemize}
+    \item You now hold a sealed, filled, DRC-checked GDS for a working SoC
+          with your own peripheral --- produced entirely with Verilator,
+          Yosys, OpenROAD and KLayout.\footnote{\tiny verilator.org;
+          yosyshq.net; Ajayi et al., ``Toward an Open-Source Digital ASIC
+          Flow'', DAC 2019; klayout.de.}
+    \item The remaining distance to silicon is organizational: a shuttle
+          date, a submission form, a bring-up plan --- all of which Lab 6
+          drafted. \labref{Lab 6}
+    \item If you submit: check tinytapeout.com for the current round (note
+          the date), re-wrap the TDC for the tile interface, and reuse your
+          verification collateral.
+    \item Students at ETH have walked this exact path to fabricated chips.
+          There is no reason you cannot.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section*{References}
+% =========================================================================
+
+\begin{frame}[allowframebreaks]{References}
+  \begin{thebibliography}{99}
+    \tiny
+    \bibitem{kaeslin} H. Kaeslin, \emph{Digital Integrated Circuit Design:
+      From VLSI Architectures to CMOS Fabrication}, Cambridge University
+      Press.
+    \bibitem{weste} N. Weste and D. Harris, \emph{CMOS VLSI Design: A
+      Circuits and Systems Perspective}, Pearson.
+    \bibitem{crocpaper} Croc SoC platform paper, arXiv:2502.05090, 2025;
+      repository: github.com/pulp-platform/croc.
+    \bibitem{ethcourse} ETH Zurich open-source VLSI course report (65
+      students, 33 projects, 5 fabricated designs), arXiv:2606.25673, 2026.
+    \bibitem{ethwiki} ETH Zurich VLSI course wiki, vlsi.ethz.ch (CC BY).
+    \bibitem{ihppdk} IHP Open Source PDK (SG13G2),
+      github.com/IHP-GmbH/IHP-Open-PDK (Apache-2.0); local copy at
+      \repofile{croc/ihp13/pdk}.
+    \bibitem{ihp} IHP --- Leibniz Institute for High Performance
+      Microelectronics, Frankfurt (Oder), www.ihp-microelectronics.com.
+    \bibitem{osic} IIC-OSIC-TOOLS, H. Pretl et al., JKU Linz,
+      github.com/iic-jku/IIC-OSIC-TOOLS (pinned:
+      \texttt{hpretl/iic-osic-tools:2025.12}).
+    \bibitem{openroad} A. B. Ajayi et al., ``Toward an Open-Source Digital
+      ASIC Flow,'' Proc. DAC 2019; theopenroadproject.org.
+    \bibitem{yosys} Yosys open synthesis suite, C. Wolf, yosyshq.net;
+      SystemVerilog frontend: github.com/povik/yosys-slang.
+    \bibitem{verilator} Verilator, verilator.org.
+    \bibitem{klayout} KLayout, M. Koefferlein, klayout.de.
+    \bibitem{tt} Tiny Tapeout, tinytapeout.com (rounds on IHP SG13G2;
+      always quote with access date).
+    \bibitem{swisschips} SwissChips initiative (CSEM/EPFL/ETH, SERI-funded),
+      swisschips.ethz.ch.
+    \bibitem{labs} Course lab sheets: \repofile{labs/README.md},
+      \repofile{labs/lab6-signoff-tapeout.md},
+      \repofile{labs/lab7-fine-tdl.md}; TDC spec:
+      \repofile{docs/design/tdc-spec.md}.
+  \end{thebibliography}
+\end{frame}
+
+\end{document}

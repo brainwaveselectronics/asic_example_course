@@ -1,0 +1,600 @@
+\documentclass[aspectratio=169]{beamer}
+\input{common/preamble.tex}
+
+\title{The Backend: Floorplan, Placement, Clock Trees, Routing, Timing}
+\subtitle{Lecture 6}
+\date{OST ASIC Course --- 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+% =============================================================================
+\section{Why Physical Design}
+% =============================================================================
+
+\begin{frame}{From netlist to geometry}
+  \begin{itemize}
+    \item Synthesis ends with a gate-level netlist
+      (\repofile{croc/yosys/out/croc\_yosys.v}): standard cells and
+      connections -- but no positions, no wires, no clock tree.
+    \item The backend decides \textbf{where} every cell sits and
+      \textbf{how} every net is drawn on real metal layers.
+    \item Output: geometry (DEF $\rightarrow$ GDS), a netlist that matches
+      the geometry (for LVS), and timing based on real wire parasitics.
+    \item In our flow: OpenROAD\footnote{\tiny Ajayi et al., ``Toward an
+      Open-Source Digital ASIC Flow'', DAC 2019; theopenroadproject.org.}
+      runs everything -- placement, CTS, routing, and STA (OpenSTA) --
+      driven by croc's Tcl scripts. Backend top module: \texttt{croc\_chip}
+      (SoC plus pad frame).
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{Wires dominate delay and power}
+  \begin{itemize}
+    \item With scaling, gate delay improved much faster than wire RC per
+      unit length: in modern nodes, interconnect typically dominates path
+      delay and a large share of dynamic power.\footnote{\tiny N. Weste,
+      D. Harris, \emph{CMOS VLSI Design}, Pearson -- chapters on
+      interconnect and scaling.}
+    \item Unbuffered wire delay grows roughly quadratically with length;
+      repeaters (buffers) make it linear -- one reason the tools insert so
+      many buffers.
+    \item Dynamic power is spent charging capacitance -- much of it wire
+      capacitance; the clock network is typically the single most active
+      net in the design.\footnote{\tiny H. Kaeslin, \emph{Digital
+      Integrated Circuit Design}, Cambridge University Press.}
+    \item At 130\,nm (IHP SG13G2) the effect is milder than at 7\,nm, but
+      you will still see wire-dominated arcs in the reports -- that is why
+      they list slew, cap, and fanout per arc.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Placement quality determines everything downstream}
+  \begin{itemize}
+    \item Placement fixes the approximate length of every net -- and with
+      it the achievable timing, congestion, and power -- \textbf{before}
+      a single wire is routed.
+    \item The router can only realize what placement allows; the clock
+      tree can only be as good as the spread of its sinks.
+    \item That is why croc's placement stage already buffers and resizes
+      cells against \emph{estimated} parasitics
+      (\texttt{repair\_design}, \texttt{repair\_timing})
+      long before routing.\footnote{\tiny
+      \repofile{croc/openroad/scripts/02\_placement.tcl}}
+    \item Consequence for you: if floorplan or placement is bad, do not
+      push on -- fix it and rerun. Iterating from reports beats hoping
+      the router saves you.
+  \end{itemize}
+\end{frame}
+
+% =============================================================================
+\section{The Five Backend Stages}
+% =============================================================================
+
+\begin{frame}{croc's backend: five scripted stages}
+  \begin{center}
+  \begin{tikzpicture}[node distance=0.35cm]
+    \node[stage, minimum width=4.8em, font=\scriptsize] (s1)
+      {01 floorplan\\+ power};
+    \node[stage, minimum width=4.8em, font=\scriptsize, right=of s1] (s2)
+      {02\\placement};
+    \node[stage, minimum width=4.8em, font=\scriptsize, right=of s2] (s3)
+      {03\\CTS};
+    \node[stage, minimum width=4.8em, font=\scriptsize, right=of s3] (s4)
+      {04\\routing};
+    \node[stage, minimum width=4.8em, font=\scriptsize, right=of s4] (s5)
+      {05\\finishing};
+    \draw[flow] (s1) -- (s2);
+    \draw[flow] (s2) -- (s3);
+    \draw[flow] (s3) -- (s4);
+    \draw[flow] (s4) -- (s5);
+    \node[artifact, below=0.5cm of s3, font=\tiny]
+      (ckpt) {checkpoints: save/01\_croc.floorplan.zip \ldots{}
+              save/05\_croc.final.zip};
+    \draw[flow] (s3) -- (ckpt);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item One shell script drives it all:
+      \texttt{openroad/run\_backend.sh} with flags
+      \texttt{--floorplan}, \texttt{--placement}, \texttt{--cts},
+      \texttt{--routing}, \texttt{--finishing}, or
+      \texttt{--all}.\footnote{\tiny
+      \repofile{croc/openroad/run\_backend.sh}}
+    \item Each stage is one Tcl script in \texttt{openroad/scripts/};
+      reports land in \texttt{openroad/reports/}, checkpoints in
+      \texttt{openroad/save/}, final outputs in \texttt{openroad/out/}.
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{Stage 01: floorplan -- die, core, pads, macros}
+  \begin{itemize}
+    \item Reads the Yosys netlist, links \texttt{croc\_chip}, reads
+      \texttt{src/constraints.sdc}; \texttt{check\_setup} results go to
+      \texttt{reports/01-01\_croc\_checks.rpt}.
+    \item Die area 1916\,x\,1916\,um, core area 1416\,x\,1416\,um; the
+      final 2000\,x\,2000\,um chip adds a 42\,um seal ring per side later
+      in KLayout. Pad cells are 180\,um deep, plus 70\,um bond pads and an
+      80\,um power-ring band.\footnote{\tiny
+      \repofile{croc/openroad/scripts/01\_floorplan.tcl}}
+    \item Pad ring from \texttt{src/padring.tcl}; the two SRAM macros are
+      placed by hand (bank~0 at the top, bank~1 mirrored at the bottom).
+    \item Tap-cell insertion is a deliberate no-op here: ``no tap cells in
+      this PDK''.\footnote{\tiny
+      \repofile{croc/openroad/scripts/init\_tech.tcl}}
+    \item Checkpoint: \texttt{save/01\_croc.floorplan.zip}; overview image
+      \texttt{reports/01\_croc.floorplan.png}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Stage 01: the power grid (pdngen)}
+  \begin{itemize}
+    \item \textbf{Rails}: Metal1 stripes with \texttt{-followpins} --
+      VDD/VSS along every standard-cell row (0.32\,um wide).
+    \item \textbf{Core ring}: TopMetal1/TopMetal2 ring in the reserved
+      80\,um band, connected out to the supply pads.
+    \item \textbf{Straps}: 7 vertical TopMetal1 straps across the core,
+      dropping via stacks wherever power shapes overlap
+      (\texttt{add\_pdn\_connect}).
+    \item \textbf{Macros}: each SRAM gets its own Metal3/Metal4 ring plus
+      Metal5 stripes, stitched into the core grid.\footnote{\tiny
+      \repofile{croc/openroad/scripts/power\_grid.tcl}}
+    \item Failed-via report: \texttt{reports/01\_croc\_pdngen.rpt} --
+      check it if the grid looks broken in the GUI.
+    \item Why so much metal? IR drop and electromigration -- the grid must
+      feed every cell without the supply sagging.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Stage 02: placement -- global, legalize, detailed}
+  \begin{itemize}
+    \item \textbf{Netlist repair first}: tie-cell fanout split, old buffers
+      removed, then \texttt{repair\_design} inserts buffers and resizes
+      weak drivers. Clock nets are marked \texttt{dont\_touch} so nothing
+      buffers them before CTS.
+    \item \textbf{Global placement} (analytic, two passes):
+      pass 1 rough at \texttt{-density 0.60}, then estimated parasitics
+      + \texttt{repair\_design} / \texttt{repair\_timing -setup};
+      pass 2 adds \texttt{-routability\_driven} and
+      \texttt{-timing\_driven}.\footnote{\tiny
+      \repofile{croc/openroad/scripts/02\_placement.tcl}}
+    \item \textbf{Detailed placement}: legalizes overlapping cells onto
+      rows and sites, then \texttt{optimize\_mirroring}.
+    \item Checkpoints along the way (\texttt{02-02\_croc.gpl1},
+      \texttt{.gpl2}, \ldots); final \texttt{save/02\_croc.placed.zip}
+      with metrics in \texttt{reports/02\_croc.placed.rpt}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Why the clock cannot be ``just a net''}
+  \begin{itemize}
+    \item The clock reaches essentially every flip-flop -- no single
+      driver can drive that load with acceptable slew: it must become a
+      \textbf{tree of buffers}.
+    \item \textbf{Skew}: difference in clock arrival between two sinks.
+      Uncontrolled skew eats setup margin on some paths and creates hold
+      hazards on others.\footnote{\tiny H. Kaeslin, \emph{Digital
+      Integrated Circuit Design}, Cambridge UP -- clock distribution.}
+    \item \textbf{Insertion delay (latency)}: source-to-sink delay through
+      the tree; it shifts every check but matters most where domains or
+      I/O timing meet.
+    \item Before CTS, STA assumes an \emph{ideal} clock (zero skew).
+      After CTS, croc switches to \texttt{set\_propagated\_clock} -- real
+      tree delays enter every check.\footnote{\tiny
+      \repofile{croc/openroad/scripts/03\_cts.tcl}}
+    \item Hold fixing is deferred to stage 04, once routing parasitics
+      make min-path delays trustworthy.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Stage 03: clock-tree synthesis}
+  \begin{itemize}
+    \item \texttt{repair\_clock\_inverters}, then
+      \texttt{clock\_tree\_synthesis} with buffer list
+      \texttt{sg13g2\_buf\_2/4/8/16}, root buffer \texttt{sg13g2\_buf\_8},
+      sink clustering enabled.\footnote{\tiny
+      \repofile{croc/openroad/scripts/03\_cts.tcl},
+      \repofile{croc/openroad/scripts/init\_tech.tcl}}
+    \item New buffers are legalized (\texttt{detailed\_placement}), clocks
+      switched to propagated, then \texttt{repair\_timing -setup} cleans
+      up paths the real clock arrival has shifted.
+    \item Reports: \texttt{reports/03\_croc.cts.rpt}
+      (\texttt{report\_cts}), metrics before/after repair, plus clock-tree
+      images (\texttt{03\_croc.cts.clocks.png} and a per-clock tree plot).
+    \item Checkpoint: \texttt{save/03\_croc.cts.zip}.
+    \item Sanity check in the GUI: the \texttt{clk\_sys} tree should look
+      balanced, with a handful of buffer levels -- not one giant driver.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Stage 04: routing -- global, repair, detailed}
+  \begin{itemize}
+    \item \textbf{Global route}: congestion-driven, assigns nets to
+      routing regions; layers Metal2--TopMetal1, with TopMetal1 capacity
+      reduced 20\,\% to keep the fat top metal for power; runs with
+      \texttt{-allow\_congestion} and writes a congestion
+      report.\footnote{\tiny
+      \repofile{croc/openroad/scripts/04\_routing.tcl}}
+    \item \textbf{Repair on route-based parasitics}:
+      \texttt{repair\_design}, \texttt{repair\_timing -setup}, and the
+      first \texttt{repair\_timing -hold -hold\_margin 0.1} -- then an
+      incremental reroute of disturbed nets.
+    \item \texttt{repair\_antennas} (30\,\% ratio margin) protects gate
+      oxide during fabrication.
+    \item \textbf{Detailed route}: exact tracks and vias, DRC-aware; its
+      own DRC report is \texttt{reports/04\_croc\_route\_drc.rpt} -- it
+      must end up empty.
+    \item Checkpoint: \texttt{save/04\_croc.routed.zip}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Stage 05: finishing}
+  \begin{itemize}
+    \item \texttt{filler\_placement} with \texttt{sg13g2\_fill\_1/2/4/8}:
+      fills every row gap so rails and wells are continuous.\footnote{\tiny
+      \repofile{croc/openroad/scripts/05\_finishing.tcl}}
+    \item \texttt{global\_connect}, final checkpoint
+      \texttt{save/05\_croc.final.zip}, final images
+      (\texttt{05\_croc.final.png}, \texttt{.density.png},
+      \texttt{.congestion.png}).
+    \item \textbf{The report you will live in}:
+      \texttt{reports/05\_croc.final.rpt} -- final timing, power, area
+      (next section).
+    \item Outputs in \texttt{openroad/out/}: \texttt{croc.def},
+      \texttt{croc.v}, \texttt{croc\_lvs.v} (with power/ground, for LVS),
+      \texttt{croc.odb}, \texttt{croc.sdc}.
+    \item From here the design goes to KLayout for GDS export, seal ring,
+      and fill -- signoff territory.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+\begin{frame}[fragile]{Checkpoints: never rerun more than you must}
+  \begin{itemize}
+    \item Every \texttt{save\_checkpoint} zips four views -- \texttt{.def},
+      \texttt{.v}, \texttt{.odb}, \texttt{.sdc} -- into one
+      \texttt{save/<name>.zip}.\footnote{\tiny
+      \repofile{croc/openroad/scripts/checkpoint.tcl}}
+    \item Every stage script starts by loading the previous stage's
+      checkpoint -- so you can rerun any single stage:
+  \end{itemize}
+\begin{lstlisting}[language=bash]
+cd croc/openroad
+./run_backend.sh --all        # full flow, stages 01-05
+./run_backend.sh --cts        # redo CTS from 02_croc.placed.zip
+./run_backend.sh --routing    # redo routing from 03_croc.cts.zip
+./run_backend.sh --run scripts/my_experiment.tcl   # your own script
+\end{lstlisting}
+  \begin{itemize}
+    \item Budget accordingly: the full backend takes on the order of an
+      hour or more on a laptop -- plan the lab around the run.\footnote{\tiny
+      \repofile{labs/lab5-synthesis-pnr.md}}
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+% =============================================================================
+\section{Static Timing Analysis}
+% =============================================================================
+
+\begin{frame}{STA: timing without simulation vectors}
+  \begin{itemize}
+    \item Static timing analysis checks \textbf{every} register-to-register
+      path against the clock constraints -- no stimulus needed, no path
+      forgotten.\footnote{\tiny H. Kaeslin, \emph{Digital Integrated
+      Circuit Design}, Cambridge UP; OpenSTA:
+      github.com/The-OpenROAD-Project/OpenSTA.}
+    \item A path: launch flop clock pin $\rightarrow$ Q $\rightarrow$
+      combinational cells and wires $\rightarrow$ D of the capture flop.
+    \item \textbf{Arrival time}: when the signal actually gets there.
+      \textbf{Required time}: when it must be there.
+    \item \textbf{Slack} $=$ required $-$ arrival. Positive: margin.
+      Negative: violation.
+    \item OpenROAD runs STA after every stage; the numbers only become
+      trustworthy as parasitics get real (placement estimate $\rightarrow$
+      global route $\rightarrow$ detailed route).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Setup and hold: the two inequalities}
+  \begin{itemize}
+    \item \textbf{Setup} (path too \emph{slow}): data must settle before
+      the \emph{next} capture edge:
+      \[ t_{clk\rightarrow q} + t_{comb}^{max} \;\le\;
+         T_{clk} + t_{skew} - t_{setup} - t_{uncertainty} \]
+    \item \textbf{Hold} (path too \emph{fast}): data must stay stable
+      after the \emph{same} edge:
+      \[ t_{clk\rightarrow q} + t_{comb}^{min} \;\ge\;
+         t_{hold} + t_{skew} \]
+    \item Setup limits your clock frequency; hold does not involve
+      $T_{clk}$ at all -- remember that for two slides.
+    \item croc adds 0.1\,ns clock uncertainty and 0.2\,ns clock transition
+      on all clocks as safety margin.\footnote{\tiny
+      \repofile{croc/openroad/src/constraints.sdc}}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{WNS, TNS, worst slack -- reading the scoreboard}
+  \begin{itemize}
+    \item \textbf{WNS}: worst negative slack -- the single worst path.
+      \textbf{TNS}: total negative slack -- sum over all violating
+      endpoints (how big the mess is).
+      \textbf{Worst slack} can also be positive: your margin.
+    \item \texttt{reports/05\_croc.final.rpt} contains, in order:
+      \texttt{check\_setup}, \texttt{report\_tns}, \texttt{report\_wns},
+      \texttt{report\_worst\_slack}, then full \texttt{report\_checks} for
+      min (hold) and max (setup) paths with slew/cap/fanout
+      fields.\footnote{\tiny
+      \repofile{croc/openroad/scripts/reports.tcl}}
+    \item It also counts ERC-style violations: max slew, max cap, max
+      fanout, setup and hold endpoint counts -- all should be zero.
+    \item Passing state: worst slack $\ge 0$ for both min and max, zero
+      violation counts, empty routing DRC report.
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}[fragile]{Anatomy of a report\_checks path}
+\begin{lstlisting}
+Startpoint: i_croc/.../q_reg    (rising edge FF clocked by clk_sys)
+Endpoint:   i_croc/.../data_reg (rising edge FF clocked by clk_sys)
+ Fanout    Cap   Slew  Delay   Time   Description
+                        1.10   1.10   clock network delay (propagated)
+      8   0.05   0.25   0.43   1.53 ^ .../q_reg/Q (sg13g2_dfrbp_1)
+      2   0.02   0.12   0.18   1.71 v .../Y (sg13g2_nor2b_1)
+             ... more cell arcs and nets ...
+                               8.62   data arrival time
+                       10.00  10.00   clock clk_sys (rise edge)
+                        1.05  11.05   clock network delay (propagated)
+                       -0.10  10.95   clock uncertainty
+                       -0.21  10.74   library setup time
+                              10.74   data required time
+                               2.12   slack (MET)
+\end{lstlisting}
+  \begin{itemize}
+    \item Illustrative numbers; format as in
+      \texttt{reports/05\_croc.final.rpt} -- fanout, load cap, slew, arc
+      delay, cumulative time per arc.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{The SDC: where the 100 MHz comes from}
+\begin{lstlisting}[language=Tcl]
+set TCK_SYS 10.0                    ;# We target 100 MHz
+create_clock -name clk_sys -period $TCK_SYS [get_ports clk_i]
+set TCK_JTG 25.0                    ;# JTAG, 40 MHz
+create_clock -name clk_jtg -period $TCK_JTG [get_ports jtag_tck_i]
+set TCK_RTC 50.0                    ;# reference clock, 20 MHz
+create_clock -name clk_rtc -period $TCK_RTC [get_ports ref_clk_i]
+set_clock_groups -asynchronous -name clk_groups_async \
+    -group {clk_rtc} -group {clk_jtg} -group {clk_sys}
+set_input_delay  -max -add_delay -clock clk_sys \
+    [ expr $TCK_SYS * 0.30 ] [get_ports {gpio*}]
+\end{lstlisting}
+  \begin{itemize}
+    \item Three clocks, mutually \textbf{asynchronous}: paths between
+      them are exempt from setup/hold; the JTAG CDC is instead bounded by
+      \texttt{set\_max\_delay 3.0}.\footnote{\tiny
+      \repofile{croc/openroad/src/constraints.sdc}}
+    \item I/O delays are clock-period fractions (GPIO: min 10\,\%, max
+      30\,\% of \texttt{TCK\_SYS}) -- the outside world's share of the
+      cycle.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Why hold violations brick silicon}
+  \begin{itemize}
+    \item A \textbf{setup} failure is survivable: slow the clock down and
+      the fabricated chip still works, just below target frequency.
+    \item A \textbf{hold} failure is a race on the \emph{same} clock edge:
+      new data rushes through and corrupts the capture flop. The clock
+      period is not in the inequality -- \textbf{no frequency fixes it}.
+    \item A chip with a real hold violation on a functional path is dead
+      at any speed. Only a silicon respin helps.
+    \item Hence the flow's paranoia: \texttt{repair\_timing -hold
+      -hold\_margin 0.1} inserts delay with 100\,ps of extra
+      margin.\footnote{\tiny
+      \repofile{croc/openroad/scripts/04\_routing.tcl}}
+    \item Your job in the lab: verify \texttt{hold\_violation\_count} is 0
+      in \texttt{reports/05\_croc.final.rpt} -- every time.
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+% =============================================================================
+\section{Utilization and Congestion}
+% =============================================================================
+
+\begin{frame}{Utilization: how full is the core?}
+  \begin{itemize}
+    \item Utilization $=$ placed cell area / available core area; the
+      placer also targets a \emph{local} density -- croc uses
+      \texttt{global\_placement -density 0.60}.\footnote{\tiny
+      \repofile{croc/openroad/scripts/02\_placement.tcl}}
+    \item \textbf{Too low}: cells spread out, wires get long, timing and
+      power suffer, silicon is wasted.
+    \item \textbf{Too high}: no room left for CTS buffers, hold-fix delay
+      cells, and legalization -- and wiring demand outstrips the tracks
+      above the cells.
+    \item The unused space is not free real estate: later stages
+      \emph{will} insert cells (croc's stages 02--04 all add buffers).
+    \item Watch \texttt{reports/*.density.png} across stages: hot spots at
+      placement usually return as routing problems.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Congestion: routing supply vs.\ demand}
+  \begin{itemize}
+    \item The global router divides the core into cells of a grid and
+      compares \textbf{track supply} with \textbf{routing demand}; excess
+      demand is \emph{overflow} -- reported and drawn as the congestion
+      heatmap.
+    \item croc's knobs: routability-driven placement, TopMetal1 capacity
+      reduced by 20\,\% (reserved for power), and
+      \texttt{-allow\_congestion} so the flow continues and repairs
+      afterwards.\footnote{\tiny
+      \repofile{croc/openroad/scripts/04\_routing.tcl}}
+    \item Symptoms of real trouble: detailed route iterations that stop
+      converging, and a growing
+      \texttt{reports/04\_croc\_route\_drc.rpt}.
+    \item Fix congestion at its source (placement, density, floorplan) --
+      the detailed router cannot conjure tracks that do not exist.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The tradeoff loop}
+  \begin{center}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Symptom & First lever & Also consider \\
+    \midrule
+    Setup WNS $<$ 0 & placement/density, rerun & simpler RTL, less logic
+      per cycle \\
+    Hold count $>$ 0 & let stage 04 repair run & check skew / CTS quality \\
+    Congestion hot spot & lower density target & move macros, adjust
+      floorplan \\
+    Route DRCs remain & fix congestion first & more route iterations \\
+    Area too large & raise density carefully & share hardware in RTL \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Area, timing, power, and routability trade against each other;
+      every lever moves at least two of them.\footnote{\tiny H. Kaeslin,
+      \emph{Digital Integrated Circuit Design}, Cambridge UP.}
+    \item For the TDC project the design is small -- your battles will be
+      reading reports and keeping timing clean, not fighting congestion.
+  \end{itemize}
+\end{frame}
+
+% =============================================================================
+\section{The OpenROAD GUI}
+% =============================================================================
+
+\begin{frame}[fragile]{Opening the GUI on a checkpoint}
+\begin{lstlisting}[language=bash]
+cd croc/openroad
+./run_backend.sh --open scripts/startup.tcl   # GUI + PDK, no design yet
+\end{lstlisting}
+\begin{lstlisting}[language=Tcl]
+# in the Tcl console at the bottom of the GUI:
+load_checkpoint                  ;# newest save/*.zip
+load_checkpoint 03_croc.cts      ;# or a specific stage
+gui::load_drc reports/04_croc_route_drc.rpt   ;# show route DRCs
+\end{lstlisting}
+  \begin{itemize}
+    \item \texttt{load\_checkpoint} without arguments picks the most
+      recent checkpoint zip; with a name it loads that
+      stage.\footnote{\tiny \repofile{croc/openroad/run\_backend.sh},
+      \repofile{croc/openroad/scripts/checkpoint.tcl}}
+    \item The console accepts everything the flow scripts use --
+      \texttt{report\_checks}, \texttt{get\_cells},
+      \texttt{report\_cts}, \ldots
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{Exploring the layout -- find your TDC}
+  \begin{itemize}
+    \item \textbf{Heat Maps}: Placement Density and Routing Congestion --
+      the same views the flow saves as \texttt{.density.png} and
+      \texttt{.congestion.png} in \texttt{reports/}.\footnote{\tiny
+      \repofile{croc/openroad/scripts/reports.tcl}; OpenROAD GUI docs:
+      github.com/The-OpenROAD-Project/OpenROAD, src/gui.}
+    \item \textbf{Module view} (Display Controls $\rightarrow$ Misc):
+      colors instances by RTL module -- the user domain, and your TDC
+      inside it, appear as distinct colored regions.
+    \item \textbf{Find}: search instances by name. Yosys was run with
+      \texttt{-norename}, so hierarchical names survive -- searching for
+      your TDC instance name (e.g. \texttt{*user\_domain*} or
+      \texttt{*tdc*}) works.\footnote{\tiny
+      \repofile{croc/yosys/} synthesis scripts; netlist
+      \repofile{croc/yosys/out/croc\_yosys.v}.}
+    \item Seeing your RTL as a cluster of standard cells between the SRAMs
+      is the point where the flow stops being abstract.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Timing in the GUI}
+  \begin{itemize}
+    \item \textbf{Timing Report} window: computes setup and hold paths,
+      lists endpoints with slack; selecting a path highlights launch flop,
+      capture flop, and every cell and wire of the path in the layout.
+    \item Each path expands into the same arc table you saw in
+      \texttt{report\_checks} -- slew, cap, delay per stage -- ideal for
+      asking ``where did my 10\,ns go?''
+    \item \textbf{Clock Tree Viewer}: buffer levels and per-sink latency
+      of \texttt{clk\_sys}; the flow saves the same view as
+      \texttt{03\_croc.cts\_cts\_clk\_sys.png}.\footnote{\tiny
+      \repofile{croc/openroad/scripts/reports.tcl}}
+    \item From the console, interrogate your own block:
+      \texttt{report\_checks -through} a pin of your TDC shows the worst
+      path through it.
+  \end{itemize}
+\end{frame}
+
+% =============================================================================
+\section{Wrap-Up and References}
+% =============================================================================
+
+\begin{frame}{What to remember}
+  \begin{itemize}
+    \item The backend turns a netlist into signed-off geometry in five
+      croc stages: floorplan+power, placement, CTS, routing, finishing --
+      each resumable from a \texttt{save/*.zip} checkpoint.
+    \item Wires and their parasitics -- not gates -- are what physical
+      design manages; placement quality decides what routing and timing
+      can achieve.
+    \item STA is exhaustive and vector-free: slack $=$ required $-$
+      arrival; WNS/TNS for setup, and \textbf{hold violations kill chips
+      at any frequency}.
+    \item The contract is \texttt{constraints.sdc}: 100\,MHz system clock
+      (\texttt{TCK\_SYS 10.0}), three asynchronous clock groups, I/O
+      delays as period fractions.\footnote{\tiny
+      \repofile{croc/openroad/src/constraints.sdc}}
+    \item Your artifacts: \texttt{reports/05\_croc.final.rpt},
+      \texttt{reports/04\_croc\_route\_drc.rpt}, and the GUI on a loaded
+      checkpoint.
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}[allowframebreaks]{References}
+  \begin{thebibliography}{99}
+    \bibitem{kaeslin} H. Kaeslin, \emph{Digital Integrated Circuit Design:
+      From VLSI Architectures to CMOS Fabrication}, Cambridge University
+      Press.
+    \bibitem{weste} N. Weste, D. Harris, \emph{CMOS VLSI Design: A
+      Circuits and Systems Perspective}, Pearson.
+    \bibitem{ajayi} T. Ajayi et al., ``Toward an Open-Source Digital ASIC
+      Flow'', Proc. DAC 2019; theopenroadproject.org.
+    \bibitem{opensta} OpenSTA static timing analyzer,
+      github.com/The-OpenROAD-Project/OpenSTA.
+    \bibitem{croc} P. Sauter et al., ``Croc: An End-to-End Open-Source
+      Extensible RISC-V MCU Platform to Democratize Silicon'',
+      arXiv:2502.05090; github.com/pulp-platform/croc.
+    \bibitem{ethcourse} ETH Zurich open-source VLSI course experience,
+      arXiv:2606.25673; course wiki vlsi.ethz.ch (CC BY).
+    \bibitem{ihp} IHP SG13G2 open PDK, github.com/IHP-GmbH/IHP-Open-PDK.
+    \bibitem{osic} H. Pretl et al., IIC-OSIC-TOOLS,
+      github.com/iic-jku/IIC-OSIC-TOOLS.
+    \bibitem{yosys} C. Wolf, Yosys Open SYnthesis Suite, yosyshq.net.
+    \bibitem{repo} Course repository: \repofile{croc/openroad/} backend
+      scripts (\repofile{run\_backend.sh},
+      \repofile{scripts/01\_floorplan.tcl} \ldots
+      \repofile{scripts/05\_finishing.tcl},
+      \repofile{src/constraints.sdc}), verified against the pinned
+      submodule.
+  \end{thebibliography}
+\end{frame}
+
+\end{document}

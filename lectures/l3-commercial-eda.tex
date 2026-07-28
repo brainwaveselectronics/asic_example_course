@@ -1,0 +1,594 @@
+\documentclass[aspectratio=169]{beamer}
+\input{common/preamble.tex}
+
+\title{The EDA Landscape: Commercial Tools and the Reference Flow}
+\subtitle{Lecture 3}
+\date{OST ASIC Course --- 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+% =====================================================================
+\section{The EDA Industry}
+% =====================================================================
+
+\begin{frame}{Why study the commercial world at all?}
+  \begin{itemize}
+    \item This course runs entirely on open-source tools -- so why spend a
+          lecture on commercial EDA?
+    \item The commercial flow is the \emph{reference}: its stage structure,
+          vocabulary, and signoff contracts define what ``done'' means for a chip.
+    \item Job postings and industry projects name these tools -- you should
+          recognize them and know what slot each one fills.
+    \item The open flow (Lecture 4) mirrors the commercial flow stage by stage;
+          knowing the original makes the mapping obvious.
+    \item Understanding \emph{why} signoff exists explains why our labs end with
+          reports, not just a GDS file. \labref{Lab 5} \labref{Lab 6}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Three dominant vendors}
+  \begin{itemize}
+    \item \textbf{Synopsys} (founded 1986) -- synthesis heritage
+          (Design Compiler), today a full RTL-to-GDS and verification portfolio.
+    \item \textbf{Cadence} (founded 1988) -- custom/analog heritage (Virtuoso),
+          today a full digital implementation and signoff portfolio.
+    \item \textbf{Siemens EDA} -- formerly Mentor Graphics (founded 1981),
+          acquired by Siemens in 2017; home of Calibre and Questa.
+    \item Each covers (nearly) the whole flow; large customers still mix and
+          match best-of-breed tools per stage.
+    \item Decades of accumulated trust: foundries certify these tools'
+          rule decks and timing engines for signoff at each process node.
+  \end{itemize}
+  \footnote{\tiny Vendor portfolios: synopsys.com, cadence.com,
+    eda.sw.siemens.com. Founding/acquisition dates from the companies' own
+    corporate histories.}
+\end{frame}
+
+\begin{frame}{The economics of commercial EDA}
+  \begin{itemize}
+    \item EDA is an industry measured in \emph{double-digit billions of USD per
+          year} in revenue (industry market trackers; exact figures vary by year
+          and by what is counted).\footnote{\tiny Electronic System Design (ESD)
+          Alliance Market Statistics Service, a SEMI Technology Community:
+          semi.org. We deliberately quote no single-year number here.}
+    \item Licenses are typically \emph{per seat, per year}, commonly reported in
+          the five-to-six-figure USD range per tool -- actual prices are
+          negotiated and themselves confidential.
+    \item Big customers buy pools of time-based licenses; a mid-size design team
+          easily represents millions per year in tool spend (order of magnitude,
+          not a quote).
+    \item For the customers that matter most, this is rational: tool cost is
+          small next to advanced-node mask sets and the cost of a respin.
+    \item For everyone else -- small companies, universities, hobbyists -- it
+          was historically a wall.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The other wall: PDKs under NDA}
+  \begin{itemize}
+    \item A \emph{process design kit} (PDK) is the foundry's interface to
+          designers: design rules and DRC/LVS decks, SPICE device models,
+          standard-cell libraries with liberty timing views, IO/pad cells.
+    \item Foundries treat the PDK as trade-secret IP $\rightarrow$ access only
+          under a non-disclosure agreement (NDA), usually tied to specific
+          licensed tools.
+    \item Academic access existed (e.g.\ Europractice in Europe, MOSIS in the
+          US), but with NDAs, paperwork, and restrictions on what could be
+          published or shared.\footnote{\tiny Europractice: europractice-ic.com;
+          Kaeslin, \emph{Digital Integrated Circuit Design}, Cambridge UP, on
+          the foundry--designer interface.}
+    \item Consequence: you could not legally show your full design plus its
+          library data to the world -- reproducible research was structurally
+          hard.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{What that meant for universities and hobbyists}
+  \begin{itemize}
+    \item \textbf{Universities:} tool labs bound to license servers; students
+          learned flows they could not take home; theses with redacted numbers
+          because the liberty data was under NDA.
+    \item \textbf{Hobbyists:} effectively zero access -- no legal path to a
+          real PDK, no affordable licenses, no shuttle slots sized for
+          individuals.
+    \item \textbf{Research:} published results on proprietary flows were hard
+          to reproduce or compare; ``we used tool X at node Y'' with no
+          artifacts.
+    \item \textbf{Startups:} EDA plus PDK access was a significant fixed cost
+          before the first testchip.
+    \item Keep this picture in mind -- it is what changed after 2020
+          (Section 4).
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{The Commercial Reference Flow}
+% =====================================================================
+
+\begin{frame}{The reference flow at a glance}
+  \begin{center}
+  \begin{tikzpicture}[node distance=4mm and 7mm]
+    \node[artifact] (rtl) {RTL};
+    \node[stage, right=of rtl] (ver) {Simulate\\+ formal};
+    \node[stage, right=of ver] (syn) {Synthesis};
+    \node[artifact, right=of syn] (net) {netlist};
+    \node[stage, right=of net] (pnr) {Place \&\\route};
+    \node[artifact, right=of pnr] (lay) {layout};
+    \node[stage, below=of pnr] (sta) {STA signoff};
+    \node[stage, below=of net] (pv) {DRC / LVS};
+    \node[artifact, below=of ver] (gds) {GDSII $\rightarrow$ foundry};
+    \draw[flow] (rtl) -- (ver);
+    \draw[flow] (ver) -- (syn);
+    \draw[flow] (syn) -- (net);
+    \draw[flow] (net) -- (pnr);
+    \draw[flow] (pnr) -- (lay);
+    \draw[flow] (lay) |- (sta);
+    \draw[flow] (sta) -- (pv);
+    \draw[flow] (pv) -- (gds);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item Same skeleton in every company and in our open flow -- only the tool
+          names change.
+    \item Verification runs \emph{alongside} every stage, not once at the start.
+  \end{itemize}
+  \footnote{\tiny Flow structure: Kaeslin, \emph{Digital Integrated Circuit
+    Design}, Cambridge UP; Weste \& Harris, \emph{CMOS VLSI Design}, Pearson.}
+\end{frame}
+
+\begin{frame}{Front end: simulation and formal verification}
+  \begin{center}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Task & Tool & Vendor \\
+    \midrule
+    RTL/gate simulation & VCS & Synopsys \\
+                        & Xcelium & Cadence \\
+                        & Questa & Siemens EDA \\
+    \addlinespace
+    Formal property verification & JasperGold & Cadence \\
+                                 & VC Formal & Synopsys \\
+                                 & Questa formal apps & Siemens EDA \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Simulators are certified for full SystemVerilog/UVM; gate-level
+          simulation with SDF timing is still used for final sanity checks.
+    \item Static lint/CDC checkers (e.g.\ Synopsys SpyGlass) catch structural
+          issues -- clock-domain crossings, inferred latches -- before simulation.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Implementation: synthesis and place-and-route}
+  \begin{center}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Task & Tool & Vendor \\
+    \midrule
+    Logic synthesis & Design Compiler & Synopsys \\
+                    & Genus & Cadence \\
+    \addlinespace
+    Place \& route  & IC Compiler II (ICC2) & Synopsys \\
+                    & Innovus & Cadence \\
+    \addlinespace
+    Combined RTL-to-GDS & Fusion Compiler & Synopsys \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Trend: synthesis and P\&R merge into one cockpit (Fusion Compiler;
+          tightly coupled Genus/Innovus) so synthesis sees physical effects.
+    \item Both stages are driven by the same constraint language: SDC (Tcl) --
+          exactly what our \repofile{croc/openroad/src/constraints.sdc} uses.
+          \labref{Lab 5}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Signoff and custom/analog}
+  \begin{center}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Task & Tool & Vendor \\
+    \midrule
+    STA signoff & PrimeTime & Synopsys \\
+                & Tempus & Cadence \\
+    \addlinespace
+    Physical verification (DRC/LVS) & Calibre & Siemens EDA \\
+                                    & Pegasus & Cadence \\
+                                    & IC Validator & Synopsys \\
+    \addlinespace
+    Parasitic extraction & StarRC & Synopsys \\
+                         & Quantus & Cadence \\
+    \addlinespace
+    Custom / analog design & Virtuoso & Cadence \\
+                           & Custom Compiler & Synopsys \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Calibre is widely regarded as the de-facto physical-verification
+          signoff standard; foundries ship qualified Calibre rule decks for
+          their processes.\footnote{\tiny eda.sw.siemens.com (Calibre);
+          Cadence Pegasus and Synopsys IC Validator are the main challengers.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Why so many tools? Interchange formats}
+  \begin{itemize}
+    \item Real projects mix vendors: e.g.\ synthesize with Design Compiler,
+          route with Innovus, sign off with PrimeTime and Calibre.
+    \item This works because the \emph{artifacts} between stages are
+          standardized, not the tools:
+  \end{itemize}
+  \begin{center}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Artifact & Format & Passed between \\
+    \midrule
+    Netlist & structural Verilog & synthesis $\rightarrow$ P\&R, LVS \\
+    Constraints & SDC (Tcl) & all timing tools \\
+    Cell timing/power & Liberty (.lib) & library $\rightarrow$ all tools \\
+    Cell/route geometry & LEF / DEF & library, P\&R \\
+    Gate delays & SDF & STA $\rightarrow$ gate-level sim \\
+    Final layout & GDSII / OASIS & finishing $\rightarrow$ foundry \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item The open flow speaks the very same formats -- that is why it can
+          use a real foundry PDK unchanged.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{What Signoff Guarantees}
+% =====================================================================
+
+\begin{frame}{The handoff chain as a contract}
+  \begin{itemize}
+    \item Each stage consumes an artifact with a \emph{guarantee attached} and
+          must produce one with a stronger guarantee:
+  \end{itemize}
+  \begin{center}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Artifact & Guarantee & Established by \\
+    \midrule
+    RTL & behaves as specified & simulation + formal \\
+    Netlist & logically equals the RTL & equivalence checking \\
+    Layout & meets timing at all corners & signoff STA \\
+    Layout & manufacturable, matches netlist & DRC + LVS \\
+    GDSII & foundry accepts it & full signoff package \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item ``Signoff-quality'' means: the foundry (and your management)
+          accept this tool's word as final for that guarantee.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Guarantee 1: netlist equivalence}
+  \begin{itemize}
+    \item Synthesis rewrites your RTL into gates -- how do you know it did not
+          change the logic?
+    \item \textbf{Logical equivalence checking} (LEC): Synopsys Formality,
+          Cadence Conformal prove RTL $\equiv$ netlist mathematically,
+          for \emph{all} inputs -- not just simulated ones.
+    \item Needed because synthesis is a large optimizing program (bugs happen)
+          and because late manual netlist edits (ECOs) are routine in industry.
+    \item Re-running the full simulation suite on gates is too slow and only
+          samples behavior; LEC is exhaustive for combinational equivalence.
+    \item Open-source counterparts exist (Yosys \texttt{eqy}/\texttt{sby}),
+          but our course flow does not include an equivalence step -- we rely
+          on a mature synthesis tool plus gate-level checks.\footnote{\tiny
+          yosyshq.net; equivalence and property tools in the YosysHQ suite.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Guarantee 2: timing signoff}
+  \begin{itemize}
+    \item Static timing analysis (STA) proves every path meets setup/hold at
+          every signoff corner (process/voltage/temperature) -- without
+          simulation vectors.
+    \item Synopsys PrimeTime is the traditional ``golden'' timing reference;
+          implementation tools estimate, PrimeTime's number is the one that
+          counts at tapeout.
+    \item Our course analog: OpenROAD's final report
+          \repofile{croc/openroad/reports/05\_croc.final.rpt} with
+          \texttt{report\_checks}, \texttt{report\_wns},
+          \texttt{report\_tns}, \texttt{report\_worst\_slack}. \labref{Lab 5}
+    \item Our contract with the fab-side world is the SDC: 100 MHz system clock
+          (\texttt{TCK\_SYS} = 10.0 ns) and three mutually asynchronous clocks
+          in \repofile{croc/openroad/src/constraints.sdc}.
+    \item A design that ``works in simulation'' but fails STA is a broken chip
+          waiting to be manufactured.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Guarantee 3: DRC and LVS clean}
+  \begin{itemize}
+    \item \textbf{DRC} (design rule check): every polygon obeys the foundry's
+          geometric rules -- widths, spacings, densities, antenna rules.
+    \item \textbf{LVS} (layout vs.\ schematic): the devices and connectivity
+          extracted from the layout match the signoff netlist exactly.
+    \item The rule decks are written and qualified \emph{by the foundry}; that
+          is why signoff DRC/LVS tooling is so sticky commercially.
+    \item Why foundries insist: a mask set at an advanced node costs on the
+          order of millions of USD (order of magnitude, node-dependent), and a
+          rule-violating design can damage yield for the whole shuttle.
+    \item ``Tapeout'' is literally the moment the foundry accepts your GDS --
+          only signoff-clean databases get accepted. \labref{Lab 6}
+  \end{itemize}
+  \footnote{\tiny Weste \& Harris, \emph{CMOS VLSI Design}, Pearson, ch.\ on
+    design rules and verification; Kaeslin, Cambridge UP, on tapeout.}
+\end{frame}
+
+\begin{frame}{The tapeout package}
+  \begin{itemize}
+    \item What actually goes to the foundry is more than a GDS file:
+    \begin{itemize}
+      \item final GDSII/OASIS with seal ring and metal/active fill for density,
+      \item DRC and LVS ``clean'' reports from a qualified deck,
+      \item timing signoff summary and constraints,
+      \item documentation: pinout, process options, top-cell name.
+    \end{itemize}
+    \item Our course mirrors this finishing stage with KLayout:
+          \repofile{croc/klayout/run\_finishing.sh} \texttt{--gds},
+          \texttt{--seal}, \texttt{--fill-metal}, \texttt{--fill-activ}.
+          \labref{Lab 6}
+    \item The backend top level is \texttt{croc\_chip} -- SoC plus pad frame --
+          because the foundry sees pads, not your RTL hierarchy.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{What Changed: Open PDKs and Open EDA}
+% =====================================================================
+
+\begin{frame}{2020: Google + SkyWater open the sky130 PDK}
+  \begin{itemize}
+    \item In 2020, Google and SkyWater released the SKY130 130 nm PDK under the
+          Apache-2.0 license -- the first fully open, manufacturable
+          PDK.\footnote{\tiny github.com/google/skywater-pdk}
+    \item Everything that used to be NDA material became a public git repo:
+          design rules, SPICE models, standard cells, liberty files.
+    \item Google additionally sponsored free community shuttle runs, producing
+          hundreds of open-source tapeouts by people with no foundry NDA.
+    \item Shuttle operators and programs have shifted since -- always check
+          current offerings rather than citing old ones.
+    \item The point was proven: an anonymous student or hobbyist can take a
+          design to real silicon, legally, with zero licensing cost.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{More open PDKs: GF180MCU and IHP SG13G2}
+  \begin{itemize}
+    \item \textbf{GF180MCU}: GlobalFoundries' 180 nm MCU process, released as an
+          open PDK in 2022 in collaboration with
+          Google.\footnote{\tiny github.com/google/gf180mcu-pdk}
+    \item \textbf{IHP SG13G2}: 130 nm SiGe BiCMOS from IHP Microelectronics
+          (Frankfurt/Oder, Germany), opened as the IHP Open PDK -- a real
+          production process with open documentation and open shuttle
+          access.\footnote{\tiny github.com/IHP-GmbH/IHP-Open-PDK}
+    \item SG13G2 is \emph{our} course process; the PDK sits in the repo at
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/}, including the liberty file
+          \repofile{sg13g2\_stdcell\_typ\_1p50V\_25C.lib} we will read in
+          Lecture 6.
+    \item An EU-based open PDK matters for European teaching: same time zone,
+          reachable fab, active university community.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Open EDA reached tapeout quality}
+  \begin{itemize}
+    \item \textbf{Verilator} -- open-source SystemVerilog simulator, compiled
+          and fast; industrial adoption for regression
+          simulation.\footnote{\tiny verilator.org}
+    \item \textbf{Yosys} (C.\ Wolf) -- open synthesis framework, with the
+          yosys-slang frontend for full SystemVerilog.\footnote{\tiny
+          yosyshq.net; github.com/povik/yosys-slang}
+    \item \textbf{OpenROAD} -- RTL-to-GDS place-and-route born from DARPA's
+          IDEA program, aiming at no-human-in-the-loop layout; includes OpenSTA
+          for timing.\footnote{\tiny Ajayi et al., ``Toward an Open-Source
+          Digital ASIC Flow'', DAC 2019; theopenroadproject.org}
+    \item \textbf{KLayout} (M.\ Koefferlein) -- layout viewing, editing, DRC;
+          the workhorse of open-source finishing.\footnote{\tiny klayout.de}
+    \item All packaged, pinned, and tested in the IIC-OSIC-TOOLS container
+          (H.\ Pretl, JKU) -- our image is
+          \texttt{hpretl/iic-osic-tools:2025.12}.\footnote{\tiny
+          github.com/iic-jku/IIC-OSIC-TOOLS} \labref{Lab 1}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Honest framing: where each world wins}
+  \begin{itemize}
+    \item \textbf{Commercial tools remain clearly ahead} for:
+    \begin{itemize}
+      \item advanced nodes (FinFET and below) -- open PDKs stop at mature nodes,
+      \item analog/RF design and signoff, foundry-qualified rule decks,
+      \item formal verification depth, ECO flows, multi-million-gate capacity.
+    \end{itemize}
+    \item \textbf{The open flow is fully sufficient} for:
+    \begin{itemize}
+      \item digital designs at 130--180 nm on open PDKs,
+      \item education, research prototypes, small production chips,
+      \item everything this course does -- on a real fab process.
+    \end{itemize}
+    \item This is not a toy-vs-real distinction; it is a node-and-domain
+          distinction. At our scale the open flow \emph{is} the real flow.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The existence proof: ETH Zurich's course run}
+  \begin{itemize}
+    \item ETH Zurich ran its VLSI education on the fully open flow with the
+          Croc SoC: 65 students, 33 projects, 30 manufacturable layouts, and 5
+          student designs sent to fabrication.\footnote{\tiny arXiv:2606.25673
+          (ETH Zurich open-source VLSI course report).}
+    \item Croc itself -- CVE2 RISC-V core, OBI bus, minimal SoC built for
+          teaching -- is documented in its own platform
+          paper.\footnote{\tiny arXiv:2502.05090; github.com/pulp-platform/croc}
+    \item Croc was first taped out in November 2024 as the chip \emph{MLEM} and
+          silicon-verified in early 2026.
+    \item The ETH course material is openly licensed (CC BY) at
+          vlsi.ethz.ch -- our course builds directly on this
+          ecosystem.\footnote{\tiny vlsi.ethz.ch}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Getting to silicon today}
+  \begin{itemize}
+    \item \textbf{Tiny Tapeout}: community shuttles, including runs on IHP
+          SG13G2; you get a fixed tile with a fixed interface --
+          \texttt{clk}, \texttt{rst\_n}, \texttt{ui\_in[7:0]},
+          \texttt{uo\_out[7:0]}, \texttt{uio[7:0]}.\footnote{\tiny
+          tinytapeout.com -- for current pricing and dates, check the site and
+          note the date you looked; prices change between runs.}
+    \item \textbf{IHP open shuttles}: direct submission of SG13G2 designs
+          through IHP's open-source shuttle program (see the IHP Open PDK
+          repository for current terms).
+    \item \textbf{SwissChips}: Swiss initiative (CSEM/EPFL/ETH, SERI-funded)
+          strengthening chip design education and access in
+          Switzerland.\footnote{\tiny swisschips.ethz.ch}
+    \item For a student project, silicon access is now a budget line, not a
+          contract negotiation.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Mapping Commercial to Open}
+% =====================================================================
+
+\begin{frame}{The commercial-to-open map}
+  \begin{center}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Stage & Commercial reference & Our open flow \\
+    \midrule
+    RTL simulation & VCS / Xcelium / Questa & Verilator \\
+    SV elaboration & (built into each tool) & yosys-slang \\
+    Synthesis & Design Compiler / Genus & Yosys \\
+    Floorplan, P\&R, CTS & ICC2 / Innovus & OpenROAD \\
+    STA & PrimeTime / Tempus & OpenSTA (in OpenROAD) \\
+    DRC / finishing & Calibre / Pegasus & KLayout \\
+    Layout viewing & Virtuoso & KLayout \\
+    Equivalence check & Formality / Conformal & (eqy/sby; not in our flow) \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Same stages, same interchange formats (Verilog netlist, SDC, Liberty,
+          LEF/DEF, GDSII) -- different licenses.
+  \end{itemize}
+  \footnote{\tiny Open tools: verilator.org, yosyshq.net,
+    github.com/povik/yosys-slang, theopenroadproject.org, klayout.de.
+    Croc's synthesis loads slang in
+    \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}.}
+\end{frame}
+
+\begin{frame}[fragile]{Our flow, concretely: four commands}
+  All run inside the pinned container \texttt{hpretl/iic-osic-tools:2025.12},
+  from the \repofile{croc/} directory:
+  \begin{lstlisting}[language=bash]
+verilator/run_verilator.sh --build --run    # simulate (20 MHz TB clock)
+yosys/run_synthesis.sh --synth              # RTL -> gate netlist
+openroad/run_backend.sh --all               # floorplan..routing..finishing
+klayout/run_finishing.sh --gds              # final GDS (+ --seal, fills)
+  \end{lstlisting}
+  \begin{itemize}
+    \item Each script leaves reports behind: e.g.\
+          \repofile{croc/yosys/reports/croc\_area.rpt} after synthesis and
+          \repofile{croc/openroad/reports/05\_croc.final.rpt} after the
+          backend. \labref{Lab 1} \labref{Lab 5}
+    \item Simulation runs the testbench at 20 MHz
+          (\texttt{TB\_FREQUENCY} in \repofile{croc/sw/config.h}); the ASIC
+          constraint is 100 MHz in
+          \repofile{croc/openroad/src/constraints.sdc}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{What we give up -- and what we gain}
+  \begin{itemize}
+    \item \textbf{Give up}, compared to a commercial signoff flow:
+    \begin{itemize}
+      \item no independent ``golden'' STA tool (OpenSTA is inside OpenROAD),
+      \item no equivalence-checking step in the course flow,
+      \item DRC via KLayout with the IHP decks, not a Calibre certification.
+    \end{itemize}
+    \item \textbf{Gain}:
+    \begin{itemize}
+      \item every script, rule file, and liberty table is readable in the repo,
+      \item the flow runs on your laptop, forever, at zero license cost,
+      \item you can debug the \emph{tools}, not just your design.
+    \end{itemize}
+    \item For a teaching chip at 130 nm this trade is decisively worth it --
+          and it is the same trade ETH made for its fabricated student
+          chips.\footnote{\tiny arXiv:2606.25673; arXiv:2502.05090.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Summary and what is next}
+  \begin{itemize}
+    \item Commercial EDA: three dominant vendors, per-seat licensing, NDA-bound
+          PDKs -- powerful, but historically closed to individuals.
+    \item The reference flow is a chain of \emph{contracts}: equivalence,
+          timing signoff, DRC/LVS clean -- foundries only accept
+          signoff-quality databases.
+    \item Since 2020, open PDKs (sky130, GF180MCU, IHP SG13G2) plus open EDA
+          (Verilator, Yosys, OpenROAD, KLayout) cover the full chain at mature
+          nodes -- proven by fabricated student chips.
+    \item You now know which slot each open tool fills; \textbf{Lecture 4}
+          walks the open flow tool by tool on Croc itself.
+    \item Before then: make sure your container from \labref{Lab 1} still runs
+          -- the next lectures get hands-on.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{References}
+% =====================================================================
+
+\begin{frame}[allowframebreaks]{References}
+  \begin{thebibliography}{99}
+    \bibitem{kaeslin} H.\ Kaeslin, \emph{Digital Integrated Circuit Design:
+      From VLSI Architectures to CMOS Fabrication}, Cambridge University Press.
+    \bibitem{weste} N.\ Weste and D.\ Harris, \emph{CMOS VLSI Design: A
+      Circuits and Systems Perspective}, Pearson.
+    \bibitem{openroad-dac} T.\ Ajayi et al., ``Toward an Open-Source Digital
+      ASIC Flow,'' \emph{Proc.\ DAC}, 2019. theopenroadproject.org
+    \bibitem{croc-paper} PULP team (ETH Zurich / University of Bologna), Croc
+      SoC platform paper, arXiv:2502.05090.
+    \bibitem{eth-course} ETH Zurich, open-source VLSI course report (65
+      students, 5 fabricated designs), arXiv:2606.25673.
+    \bibitem{ethwiki} ETH Zurich VLSI wiki (CC BY), vlsi.ethz.ch
+    \bibitem{croc-repo} Croc SoC repository, github.com/pulp-platform/croc
+    \bibitem{sky130} SkyWater open PDK, github.com/google/skywater-pdk
+    \bibitem{gf180} GF180MCU open PDK, github.com/google/gf180mcu-pdk
+    \bibitem{ihp} IHP Open PDK (SG13G2), github.com/IHP-GmbH/IHP-Open-PDK
+    \bibitem{osic} H.\ Pretl (JKU), IIC-OSIC-TOOLS,
+      github.com/iic-jku/IIC-OSIC-TOOLS
+    \bibitem{yosys} C.\ Wolf, Yosys open synthesis suite, yosyshq.net
+    \bibitem{slang} yosys-slang SystemVerilog frontend for Yosys,
+      github.com/povik/yosys-slang
+    \bibitem{verilator} Verilator, verilator.org
+    \bibitem{klayout} M.\ Koefferlein, KLayout, klayout.de
+    \bibitem{tt} Tiny Tapeout, tinytapeout.com
+    \bibitem{swisschips} SwissChips initiative (CSEM/EPFL/ETH, SERI-funded),
+      swisschips.ethz.ch
+    \bibitem{esd} Electronic System Design Alliance (SEMI) Market Statistics
+      Service, semi.org
+    \bibitem{europractice} Europractice IC service, europractice-ic.com
+  \end{thebibliography}
+\end{frame}
+
+\end{document}

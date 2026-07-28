@@ -1,0 +1,688 @@
+\documentclass[aspectratio=169]{beamer}
+\input{common/preamble.tex}
+
+\title{Technology: CMOS, 130 nm, and the IHP SG13G2 Open PDK}
+\subtitle{Lecture 2}
+\date{OST ASIC Course --- 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+% =========================================================================
+\section{CMOS Logic}
+% =========================================================================
+
+\begin{frame}{The MOSFET: a voltage-controlled switch}
+  \begin{itemize}
+    \item The workhorse of digital ICs: the \emph{metal-oxide-semiconductor
+          field-effect transistor} (MOSFET).
+    \item Four terminals: gate, source, drain, bulk. The gate voltage
+          controls whether a conducting channel exists between source and
+          drain.
+    \item Digital abstraction: the transistor is a \textbf{switch}
+          controlled by the gate.
+    \item The gate is insulated by a thin oxide $\rightarrow$ (almost) no DC
+          gate current, only capacitive charging.
+    \item Everything else in this course --- gates, flip-flops, SRAM, delay
+          lines --- is built from this one device.\footnote{\tiny
+          N.~Weste, D.~Harris, \emph{CMOS VLSI Design: A Circuits and
+          Systems Perspective}, Pearson, ch.~1--2.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Two flavors: NMOS and PMOS}
+  \begin{center}
+  \begin{tabular}{lll}
+    \toprule
+                          & \textbf{NMOS}            & \textbf{PMOS} \\
+    \midrule
+    Conducts when gate is & high (logic 1)           & low (logic 0) \\
+    Carriers              & electrons                & holes \\
+    Sits in               & p-substrate              & n-well \\
+    Passes well           & strong 0 (to GND)        & strong 1 (to VDD) \\
+    Relative drive        & stronger per width       & weaker (holes are slower) \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item PMOS devices are typically made wider to match NMOS drive
+          strength.\footnote{\tiny H.~Kaeslin, \emph{Digital Integrated
+          Circuit Design: From VLSI Architectures to CMOS Fabrication},
+          Cambridge University Press.}
+    \item \emph{Complementary} MOS = use both types in every gate, each
+          doing what it is good at.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The CMOS inverter}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \begin{center}
+      \begin{tikzpicture}[thick, scale=0.85]
+        % VDD
+        \draw (0,4.0) -- (0,3.4);
+        \node[above] at (0,4.0) {\small VDD};
+        % PMOS channel + gate plate
+        \draw (0,2.6) -- (0,3.4);
+        \draw (-0.14,2.65) -- (-0.14,3.35);
+        \draw (-0.9,3.0) -- (-0.30,3.0);
+        \draw (-0.23,3.0) circle (0.07);
+        % PMOS drain to output
+        \draw (0,2.6) -- (0,2.0);
+        % NMOS drain to output
+        \draw (0,1.4) -- (0,2.0);
+        % NMOS channel + gate plate
+        \draw (0,0.6) -- (0,1.4);
+        \draw (-0.14,0.65) -- (-0.14,1.35);
+        \draw (-0.9,1.0) -- (-0.14,1.0);
+        % NMOS source to GND
+        \draw (0,0.6) -- (0,0.0);
+        \draw (-0.3,0.0) -- (0.3,0.0);
+        \draw (-0.2,-0.12) -- (0.2,-0.12);
+        \draw (-0.1,-0.24) -- (0.1,-0.24);
+        % input
+        \draw (-0.9,3.0) -- (-0.9,1.0);
+        \draw (-1.6,2.0) -- (-0.9,2.0);
+        \node[left] at (-1.6,2.0) {\small A};
+        % output
+        \draw (0,2.0) -- (1.2,2.0);
+        \node[right] at (1.2,2.0) {\small Y};
+        \node[right] at (0.15,3.0) {\scriptsize PMOS};
+        \node[right] at (0.15,1.0) {\scriptsize NMOS};
+      \end{tikzpicture}
+      \end{center}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \begin{itemize}
+        \item A = 0: PMOS on, NMOS off $\rightarrow$ Y pulled to VDD.
+        \item A = 1: NMOS on, PMOS off $\rightarrow$ Y pulled to GND.
+        \item In either stable state, \textbf{one of the two switches is
+              off}: no conducting path from VDD to GND.
+        \item Output is always actively driven $\rightarrow$ good noise
+              margins, restores signal levels at every stage.
+        \item In SG13G2 this is \texttt{sg13g2\_inv\_1}: 1.44 um x 3.78 um
+              of silicon.\footnote{\tiny PDK cell LEF:
+              \repofile{...libs.ref/sg13g2\_stdcell/lef/sg13g2\_stdcell.lef}}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Static CMOS gates: pull-up and pull-down networks}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Recipe for any inverting gate}
+      \begin{itemize}
+        \item Pull-down network (NMOS to GND): conducts when output must
+              be 0.
+        \item Pull-up network (PMOS to VDD): the \emph{dual} --- series
+              $\leftrightarrow$ parallel swapped.
+        \item Exactly one network conducts for every input combination.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Example: NAND2}
+      \begin{itemize}
+        \item Pull-down: two NMOS \emph{in series} (Y=0 only if A and B
+              both 1).
+        \item Pull-up: two PMOS \emph{in parallel} (Y=1 if A or B is 0).
+        \item 4 transistors; NAND/NOR/AOI are the natural CMOS
+              primitives, AND/OR cost an extra inverter.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{0.5em}
+  \begin{itemize}
+    \item The standard-cell library is a catalog of pre-laid-out gates like
+          these, in several drive strengths --- synthesis picks from it.
+          \labref{Lab 5}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Why complementary logic burns (almost) no static power}
+  \begin{itemize}
+    \item No stable state has a VDD-to-GND path $\rightarrow$ static
+          current is only \emph{leakage} through nominally-off
+          transistors.
+    \item Concretely: \texttt{sg13g2\_inv\_1} leaks about 168 pW at
+          1.5 V, 25 C (typical corner) --- roughly 0.2 uW for a
+          thousand idle inverters.\footnote{\tiny
+          \texttt{cell\_leakage\_power} in
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lib/sg13g2\_stdcell\_typ\_1p50V\_25C.lib}}
+    \item Power is dominated by \textbf{switching}:
+          $P_{dyn} \approx \alpha \, C_L \, V_{DD}^2 \, f$
+          (activity $\alpha$, switched capacitance $C_L$, supply, clock).
+          \footnote{\tiny Weste \& Harris, \emph{CMOS VLSI Design},
+          power chapter.}
+    \item Plus short-circuit current during the brief moment both devices
+          conduct while the input slews.
+    \item This is why CMOS displaced NMOS logic in the 1980s --- and why
+          leakage became a headline problem again at nanometer nodes
+          (much less so at 130 nm).
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Wafers and Layers}
+% =========================================================================
+
+\begin{frame}{FEOL and BEOL: transistors below, wiring above}
+  \begin{itemize}
+    \item Chips are built layer by layer on a silicon wafer:
+          photolithography + implantation, deposition, etching --- one
+          mask per patterned layer.
+    \item \textbf{FEOL} (front end of line): everything in and on the
+          silicon --- wells, active areas, gate poly, implants. This is
+          where transistors live.
+    \item \textbf{BEOL} (back end of line): the metal interconnect stack
+          --- alternating metal and via layers embedded in dielectric.
+    \item Transistors are made once; \emph{routing} uses many metal
+          layers, so wiring dominates the mask count and much of modern
+          delay.\footnote{\tiny Kaeslin, \emph{Digital Integrated Circuit
+          Design}, fabrication chapters.}
+    \item The place-and-route tool sees FEOL only as fixed cells; its job
+          is the BEOL. \labref{Lab 5}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The SG13G2 metal stack}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \begin{center}
+      \begin{tikzpicture}[scale=0.72, every node/.style={font=\scriptsize}]
+        % substrate / FEOL
+        \draw[fill=gray!30] (0,0) rectangle (5,0.7);
+        \node at (2.5,0.35) {FEOL: devices (GatPoly, Cont)};
+        % thin metals
+        \foreach \i/\name in {1/Metal1,2/Metal2,3/Metal3,4/Metal4,5/Metal5} {
+          \draw[fill=blue!12] (0.3,{0.7+(\i-1)*0.55+0.15}) rectangle
+            (4.7,{0.7+(\i-1)*0.55+0.45});
+          \node at (2.5,{0.7+(\i-1)*0.55+0.30}) {\name};
+        }
+        % TopMetal1
+        \draw[fill=orange!25] (0.3,3.65) rectangle (4.7,4.25);
+        \node at (2.5,3.95) {TopMetal1 (thick)};
+        % TopMetal2
+        \draw[fill=orange!35] (0.3,4.45) rectangle (4.7,5.25);
+        \node at (2.5,4.85) {TopMetal2 (thick)};
+        \node[right] at (5.0,0.35) {silicon};
+        \node[right] at (5.0,2.0) {Via1..Via4};
+        \node[right] at (5.0,4.3) {TopVia1/2};
+      \end{tikzpicture}
+      \end{center}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \begin{itemize}
+        \item SG13G2: \textbf{5 thin metals} (Metal1--Metal5) plus
+              \textbf{2 thick top metals} (TopMetal1, TopMetal2).
+              \footnote{\tiny Layer list in the PDK tech LEF:
+              \repofile{...libs.ref/sg13g2\_stdcell/lef/sg13g2\_tech.lef}}
+        \item Thin metals: standard-cell pins and signal routing.
+        \item Thick top metals: power distribution, clock trunks,
+              inductors/RF --- low resistance.
+        \item Vias connect adjacent layers only; every layer has its own
+              design rules.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{What does ``130 nm'' actually measure?}
+  \begin{itemize}
+    \item Historically the node name tracked the \textbf{minimum drawn
+          gate length} (and roughly the half-pitch of the tightest
+          layer).
+    \item At 130 nm this is still approximately honest: the smallest
+          transistor gate you can draw is of that order.
+    \item Below roughly 28 nm, node names became marketing labels
+          decoupled from any single physical dimension (``7 nm'' contains
+          no 7 nm feature).\footnote{\tiny Weste \& Harris, \emph{CMOS
+          VLSI Design}; see also the scaling discussion in Kaeslin.}
+    \item Smaller node $\rightarrow$ smaller $C_L$, lower $V_{DD}$, more
+          gates per mm$^2$, faster --- but exponentially more expensive to
+          design and manufacture.
+    \item 130 nm technology entered volume production in the early 2000s;
+          it is mature, well-characterized, and still manufactured today.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Why 130 nm}
+% =========================================================================
+
+\begin{frame}{The economics: masks, wafers, shuttles}
+  \begin{itemize}
+    \item A full photomask set at a leading-edge node costs on the order
+          of millions of USD; mature-node mask sets are orders of
+          magnitude cheaper.\footnote{\tiny Kaeslin, \emph{Digital
+          Integrated Circuit Design}, economics of fabrication; figures
+          are order-of-magnitude only.}
+    \item \textbf{Multi-project wafers} (MPW) share one mask set among
+          many designs --- this is how universities and startups get
+          silicon.
+    \item Tiny Tapeout goes further: many tiny designs share one MPW
+          seat, on IHP SG13G2 among others, each design getting a fixed
+          tile interface (clk, rst\_n, 8 in, 8 out, 8
+          bidir).\footnote{\tiny tinytapeout.com --- see the site for
+          current pricing (checked July 2026).}
+    \item For education the conclusion is simple: real silicon is
+          affordable \emph{only} on mature nodes, and 130 nm is the sweet
+          spot with open tooling.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Lithography: why 130 nm is comfortable}
+  \begin{itemize}
+    \item 130 nm is printed with deep-UV (DUV) exposure at 248/193 nm
+          wavelengths --- \textbf{single patterning}, modest optical
+          tricks.\footnote{\tiny Weste \& Harris, \emph{CMOS VLSI
+          Design}, fabrication/lithography chapter.}
+    \item Advanced nodes need aggressive optical proximity correction,
+          double/quadruple patterning, or EUV --- each adds masks, cost,
+          and restrictive layout rules.
+    \item At 130 nm the design rules are \emph{forgiving}: what you draw
+          is close to what you get; DRC decks are human-readable.
+    \item Hand layout, custom cells, and student mistakes are all
+          survivable --- a first tapeout should not fight 5000-page rule
+          manuals.
+    \item You will run the full SG13G2 DRC deck yourself in KLayout.
+          \labref{Lab 6}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{130 nm is not dead: where it earns money}
+  \begin{itemize}
+    \item Leading-edge logic (CPUs, GPUs, phones) left 130 nm long ago
+          --- but a large share of chips by \emph{count} ships on mature
+          nodes.
+    \item Commercially alive niches for 130 nm-class processes:
+    \begin{itemize}
+      \item \textbf{Mixed-signal}: ADCs, sensor front-ends --- analog
+            does not scale like digital.
+      \item \textbf{RF and mmWave}: SiGe BiCMOS (exactly SG13G2's
+            specialty) for radar, communications, photonics drivers.
+      \item \textbf{Power management, automotive, industrial}: higher
+            voltages, robustness, decades-long availability.
+    \end{itemize}
+    \item Our PET-flavored TDC sits squarely in this world: precise
+          timing for detector front-ends, not billions of
+          gates.\footnote{\tiny See the course TDC spec:
+          \repofile{docs/design/tdc-spec.md}}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Open PDKs exist only on mature nodes}
+  \begin{itemize}
+    \item A PDK (process design kit) is the interface between a foundry
+          and its customers: rules, device models, cell libraries.
+    \item Traditionally locked behind NDAs. Since 2020, three fully open
+          PDKs:
+    \begin{itemize}
+      \item \textbf{SkyWater sky130} --- 130 nm CMOS (with Google).
+      \item \textbf{GlobalFoundries GF180MCU} --- 180 nm CMOS.
+      \item \textbf{IHP SG13G2} --- 130 nm SiGe BiCMOS, Apache-2.0
+            licensed.\footnote{\tiny github.com/IHP-GmbH/IHP-Open-PDK}
+    \end{itemize}
+    \item All are mature nodes: no leading-edge trade secrets at stake,
+          long-since-amortized processes.
+    \item Open PDK + open tools (Yosys, OpenROAD, KLayout) + open source
+          SoC (Croc) = a flow you can inspect end to end --- the point of
+          this course.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Proof it works: the ETH open-source course run}
+  \begin{itemize}
+    \item ETH Zurich ran its VLSI courses on the same open stack (Croc,
+          IHP SG13G2, Yosys/OpenROAD/KLayout).
+    \item Reported outcome: 65 students, 33 projects, 30 manufacturable
+          layouts, 5 student designs fabricated.\footnote{\tiny
+          arXiv:2606.25673, ``open-source VLSI course'' report; course
+          material at vlsi.ethz.ch (CC BY).}
+    \item Croc itself was first taped out in November 2024 (chip
+          \emph{MLEM}) and silicon-verified in early
+          2026.\footnote{\tiny Croc platform paper, arXiv:2502.05090;
+          github.com/pulp-platform/croc}
+    \item Embedded in the Swiss national picture: the SwissChips
+          initiative (CSEM/EPFL/ETH, SERI-funded) supports open chip
+          design education.\footnote{\tiny swisschips.ethz.ch}
+    \item This course reuses that proven stack --- same PDK, same tools,
+          same SoC --- with a TDC twist. \labref{Lab 1}
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{IHP SG13G2}
+% =========================================================================
+
+\begin{frame}{IHP: the institute behind the PDK}
+  \begin{itemize}
+    \item IHP --- Leibniz Institute for High Performance Microelectronics,
+          Frankfurt (Oder), Germany.
+    \item A publicly funded research institute operating its own pilot
+          line: research foundry, not a volume fab.
+    \item Long track record in SiGe BiCMOS for high-frequency
+          electronics (radar, THz, communications).
+    \item In 2023--2024 IHP released its SG13G2 process as an
+          \textbf{open PDK} under the Apache-2.0 license --- rules,
+          models, standard cells, IO, SRAM.\footnote{\tiny
+          github.com/IHP-GmbH/IHP-Open-PDK}
+    \item MPW runs on SG13G2 are available directly and via Tiny
+          Tapeout shuttles.\footnote{\tiny tinytapeout.com}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{BiCMOS: CMOS logic plus SiGe HBTs}
+  \begin{itemize}
+    \item SG13G2 is a \textbf{BiCMOS} process: standard 130 nm CMOS
+          \emph{plus} silicon-germanium heterojunction bipolar
+          transistors (HBTs) on the same wafer.
+    \item The HBTs reach transit frequencies in the hundreds of GHz ---
+          this is IHP's RF/mmWave specialty.\footnote{\tiny Per IHP's
+          open PDK documentation, github.com/IHP-GmbH/IHP-Open-PDK;
+          exact figures depend on device flavor and bias.}
+    \item Our digital flow uses \textbf{only the CMOS part}: standard
+          cells, SRAM macros, IO pads.
+    \item But the HBTs are why this node family is commercially alive
+          --- and why a PET detector front-end (fast amplifiers,
+          discriminators, then \emph{our} TDC) is a natural fit for it.
+    \item Same chip could host analog front-end and digital timestamping:
+          the mixed-signal promise of BiCMOS.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{SG13G2 at a glance (as our flow sees it)}
+  \begin{center}
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{Property} & \textbf{Value} \\
+    \midrule
+    Node & 130 nm CMOS + SiGe HBT (BiCMOS) \\
+    Core supply families & 1.2 V and 1.5 V nominal ($\pm$10\% corners) \\
+    Metal stack & 5 thin (Metal1--5) + 2 thick (TopMetal1/2) \\
+    Std-cell site & 0.48 um x 3.78 um (\texttt{CoreSite}) \\
+    Std-cell row height & 3.78 um (single-row cells) \\
+    Macros in PDK & standard cells, IO, SRAM, primitives \\
+    License & Apache-2.0 \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \vspace{0.4em}
+  \begin{itemize}
+    \item All numbers read from the PDK copy in our repo.\footnote{\tiny
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lef/sg13g2\_stdcell.lef}
+          (site, sizes);
+          \repofile{.../lib/} corner filenames (voltages).}
+    \item Croc's digital flow signs off at the 1.5 V typical corner,
+          100 MHz system clock.\footnote{\tiny
+          \repofile{croc/openroad/src/constraints.sdc} (\texttt{TCK\_SYS}
+          10.0 ns).}
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Inside the PDK}
+% =========================================================================
+
+\begin{frame}[fragile]{The PDK is just a directory tree}
+  \begin{lstlisting}[language=bash]
+$ ls croc/ihp13/pdk/ihp-sg13g2/
+libs.doc  libs.qa  libs.ref  libs.tech
+
+$ ls croc/ihp13/pdk/ihp-sg13g2/libs.ref/
+sg13g2_io  sg13g2_pr  sg13g2_sram  sg13g2_stdcell
+  \end{lstlisting}
+  \begin{itemize}
+    \item \texttt{libs.ref} --- the \emph{libraries}: what you instantiate
+          (standard cells, IO pads, SRAM macros, primitive devices).
+    \item \texttt{libs.tech} --- the \emph{tool decks}: how each EDA tool
+          understands the process.
+    \item \texttt{libs.doc}, \texttt{libs.qa} --- documentation and
+          quality-assurance data.
+    \item Pinned inside the course container image
+          \texttt{hpretl/iic-osic-tools:2025.12}.\footnote{\tiny
+          github.com/iic-jku/IIC-OSIC-TOOLS (H.~Pretl, JKU).}
+          \labref{Lab 1}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{One library, many views}
+  \begin{lstlisting}[language=bash]
+$ ls croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2_stdcell/
+cdl  doc  gds  lef  lib  spice  verilog
+  \end{lstlisting}
+  \begin{center}
+  \begin{tabular}{lll}
+    \toprule
+    \textbf{View} & \textbf{Contains} & \textbf{Consumed by} \\
+    \midrule
+    \texttt{lib}     & timing/power tables (Liberty) & Yosys, OpenROAD (STA) \\
+    \texttt{lef}     & abstract shapes, pins, layers & OpenROAD (place/route) \\
+    \texttt{gds}     & full mask-level layout        & KLayout (final merge) \\
+    \texttt{verilog} & simulation models             & Verilator (gate-level) \\
+    \texttt{cdl}/\texttt{spice} & transistor netlists & LVS, analog sim \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \vspace{0.3em}
+  \begin{itemize}
+    \item Same cells, five descriptions --- each tool sees only the
+          abstraction it needs. Keeping views consistent is the PDK
+          vendor's job.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Liberty corners, decoded from the filenames}
+  \begin{lstlisting}[language=bash]
+$ ls croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2_stdcell/lib/
+sg13g2_stdcell_fast_1p32V_m40C.lib  sg13g2_stdcell_slow_1p08V_125C.lib
+sg13g2_stdcell_fast_1p65V_m40C.lib  sg13g2_stdcell_slow_1p35V_125C.lib
+sg13g2_stdcell_typ_1p20V_25C.lib    sg13g2_stdcell_typ_1p50V_25C.lib
+  \end{lstlisting}
+  \begin{itemize}
+    \item Naming: \emph{process}\_\emph{voltage}\_\emph{temperature};
+          \texttt{1p32V} = 1.32 V, \texttt{m40C} = $-$40 C.
+    \item Two supply families: 1.2 V nominal (1.08/1.20/1.32) and 1.5 V
+          nominal (1.35/1.50/1.65) --- i.e.\ $\pm$10\%.
+    \item \texttt{fast} = fast process, high V, cold; \texttt{slow} =
+          slow process, low V, hot: the bounding corners for setup
+          (slow) and hold (fast) timing.
+    \item Croc's flow uses \texttt{typ\_1p50V\_25C} as the reference
+          corner. \labref{Lab 5}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{libs.tech: a deck for every open tool}
+  \begin{lstlisting}[language=bash]
+$ ls croc/ihp13/pdk/ihp-sg13g2/libs.tech/
+digital  gdsfactory  klayout  librelane  magic  netgen
+ngspice  openems  openroad  palace  parasitics  qucs
+verilog-a  xschem  xyce
+  \end{lstlisting}
+  \begin{itemize}
+    \item One subdirectory per supported tool --- the breadth is the
+          point: this PDK targets the whole open-source ecosystem, not
+          one vendor.
+    \item We use: \texttt{klayout} (layer map \texttt{sg13g2.lyp},
+          tech file, \textbf{DRC and LVS decks}) and \texttt{openroad}
+          (backend setup). \labref{Lab 6}
+    \item Analog/RF users get \texttt{ngspice}, \texttt{xschem},
+          \texttt{magic}, \texttt{openems}, \ldots --- same PDK, different
+          flow.
+    \item The DRC deck is a readable Ruby-dialect script:
+          \repofile{...libs.tech/klayout/tech/drc/}.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Standard Cells}
+% =========================================================================
+
+\begin{frame}{Anatomy of a standard cell}
+  \begin{center}
+  \begin{tikzpicture}[scale=0.9, every node/.style={font=\scriptsize}]
+    % three rows
+    \foreach \y/\top/\bot in {0/VDD/GND, 1.1/GND/VDD, 2.2/VDD/GND} {
+      \draw[fill=blue!5] (0,\y) rectangle (8,\y+0.9);
+      \draw[fill=orange!30] (0,\y+0.78) rectangle (8,\y+0.9);
+      \draw[fill=orange!30] (0,\y) rectangle (8,\y+0.12);
+      \node[right] at (8.05,\y+0.84) {\top};
+      \node[right] at (8.05,\y+0.06) {\bot};
+    }
+    % cells in middle row
+    \foreach \x/\w/\name in {0.3/1.44/inv, 2.0/3.36/a21o, 5.6/1.9/dly} {
+      \draw[thick] (\x,1.1) rectangle (\x+\w,2.0);
+      \node at (\x+\w/2,1.55) {\name};
+    }
+    \node[left] at (-0.1,1.55) {row = 3.78 um};
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item Cells are one row tall (3.78 um) and a multiple of the 0.48 um
+          site wide; \texttt{sg13g2\_inv\_1} is 3 sites =
+          1.44 um.\footnote{\tiny \texttt{SITE CoreSite} and
+          \texttt{MACRO} sizes in
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lef/sg13g2\_stdcell.lef}}
+    \item Power rails run along row edges; alternate rows are flipped so
+          neighbors \textbf{share rails and wells}.
+    \item The placer may only drop cells on this grid --- that is what
+          makes automated layout tractable.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The course's favorite cells: measured delays}
+  \begin{center}
+  \begin{tabular}{llr}
+    \toprule
+    \textbf{Cell} & \textbf{Function} & \textbf{Rise delay} \\
+    \midrule
+    \texttt{sg13g2\_inv\_1}       & inverter        & $\sim$15 ps \\
+    \texttt{sg13g2\_buf\_1}       & buffer          & $\sim$36 ps \\
+    \texttt{sg13g2\_dlygate4sd1\_1} & delay gate     & $\sim$80 ps \\
+    \texttt{sg13g2\_dlygate4sd3\_1} & delay gate     & $\sim$257 ps \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \vspace{0.3em}
+  \begin{itemize}
+    \item Conditions: minimum input slew, minimum load, typical corner
+          (1.5 V, 25 C).\footnote{\tiny Read from
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lib/sg13g2\_stdcell\_typ\_1p50V\_25C.lib}}
+    \item Delay gates exist \emph{on purpose}: intentionally slow cells
+          for hold fixing --- and for us, the raw material of a
+          \textbf{TDC delay line}: a chain of known $\sim$80 ps steps
+          subdivides the 10 ns clock period. \labref{Lab 7}
+    \item Real delay depends on slew, load, and corner --- which is
+          exactly what the Liberty tables capture. Next slide.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{NLDM: the lookup table behind every delay}
+  \begin{lstlisting}
+cell (sg13g2_inv_1) {
+  area : 5.4432;
+  pin (Y) {
+    timing () {
+      related_pin : "A";
+      cell_rise (TIMING_DELAY_7x7ds1) {
+        index_1 ("0.0186, 0.0966, 0.174, ... 2.5074");  /* slew [ns] */
+        index_2 ("0.001, 0.0234, 0.039, ... 0.3");      /* load [pF] */
+        values ( \
+          "0.0151388, 0.0618597, 0.0926909, ...", \
+          "0.0266787, 0.095742,  0.129732,  ...", \
+          "0.0331826, 0.119883,  0.159726,  ...", \
+          ... );                     /* 7 x 7, abridged */
+  \end{lstlisting}
+  \begin{itemize}
+    \item Non-Linear Delay Model: delay tabulated over
+          \texttt{index\_1} = input slew $\times$ \texttt{index\_2} =
+          output load, here 7 x 7 points.\footnote{\tiny Verbatim
+          (abridged) from
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lib/sg13g2\_stdcell\_typ\_1p50V\_25C.lib}}
+    \item Top-left value: 0.0151 ns $\rightarrow$ the $\sim$15 ps from
+          the previous slide. Bottom-right (slow slew, heavy load):
+          $\sim$1.5 ns --- a 100x spread for the \emph{same} gate.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{How STA reads the table}
+  \begin{itemize}
+    \item Static timing analysis walks every path: at each gate it takes
+          the arriving \textbf{slew} and the driven \textbf{load}, then
+          bilinearly interpolates the NLDM tables.
+    \item Each lookup yields both the cell delay \emph{and} the output
+          transition --- which becomes the input slew of the next stage:
+          slew propagates down the path.
+    \item Four tables per arc (\texttt{cell\_rise}, \texttt{cell\_fall},
+          \texttt{rise\_transition}, \texttt{fall\_transition}), plus
+          power tables.
+    \item Corners bound reality: setup checked at \texttt{slow}, hold at
+          \texttt{fast}.
+    \item You will see exactly these numbers in OpenROAD's final timing
+          report --- \texttt{report\_checks} with slew, cap, and fanout
+          columns.\footnote{\tiny
+          \repofile{croc/openroad/reports/05\_croc.final.rpt} after a
+          backend run.} \labref{Lab 5}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \begin{itemize}
+    \item CMOS = complementary switch networks: actively driven outputs,
+          essentially zero static power --- the reason it won.
+    \item A chip is FEOL transistors under a BEOL metal stack; SG13G2
+          gives us 5 thin + 2 thick metals.
+    \item 130 nm: cheap masks, DUV lithography, forgiving rules, alive
+          in mixed-signal/RF --- and the only class of node with open
+          PDKs (sky130, GF180MCU, SG13G2).
+    \item IHP SG13G2: open-source 130 nm SiGe BiCMOS from a German
+          research fab, Apache-2.0; we use its CMOS digital half.
+    \item The PDK is an inspectable directory tree: \texttt{libs.ref}
+          views (lib/lef/gds/verilog) + \texttt{libs.tech} tool decks.
+    \item Standard cells live on a 0.48 x 3.78 um grid; their timing is
+          7 x 7 NLDM tables --- including the $\sim$80 ps delay gates our
+          TDC will be built from. \labref{Lab 2}
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section*{References}
+% =========================================================================
+
+\begin{frame}[allowframebreaks]{References}
+  \begin{thebibliography}{99}
+    \bibitem{kaeslin} H.~Kaeslin, \emph{Digital Integrated Circuit
+      Design: From VLSI Architectures to CMOS Fabrication}, Cambridge
+      University Press.
+    \bibitem{weste} N.~Weste, D.~Harris, \emph{CMOS VLSI Design: A
+      Circuits and Systems Perspective}, Pearson.
+    \bibitem{ihppdk} IHP Open PDK (SG13G2), Apache-2.0,
+      github.com/IHP-GmbH/IHP-Open-PDK.
+    \bibitem{croc} PULP Platform, Croc SoC,
+      github.com/pulp-platform/croc; platform paper arXiv:2502.05090.
+    \bibitem{ethcourse} ETH Zurich open-source VLSI course report,
+      arXiv:2606.25673; course material vlsi.ethz.ch (CC BY).
+    \bibitem{osic} H.~Pretl et al., IIC-OSIC-TOOLS container,
+      github.com/iic-jku/IIC-OSIC-TOOLS.
+    \bibitem{yosys} C.~Wolf et al., Yosys Open SYnthesis Suite,
+      yosyshq.net; SystemVerilog frontend github.com/povik/yosys-slang.
+    \bibitem{openroad} T.~Ajayi et al., ``Toward an Open-Source Digital
+      ASIC Flow,'' DAC 2019; theopenroadproject.org.
+    \bibitem{verilator} Verilator, verilator.org.
+    \bibitem{klayout} M.~Koefferlein, KLayout, klayout.de.
+    \bibitem{tt} Tiny Tapeout, tinytapeout.com.
+    \bibitem{swisschips} SwissChips initiative, swisschips.ethz.ch.
+    \bibitem{repo} Course repository: \repofile{docs/design/tdc-spec.md},
+      \repofile{labs/}, and the \repofile{croc/} submodule (flow scripts,
+      PDK copy).
+  \end{thebibliography}
+\end{frame}
+
+\end{document}

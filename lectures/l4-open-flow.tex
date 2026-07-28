@@ -1,0 +1,614 @@
+\documentclass[aspectratio=169]{beamer}
+\input{common/preamble.tex}
+
+\title{Our Stack: Verilator, Yosys, OpenROAD, KLayout --- and Croc}
+\subtitle{Lecture 4}
+\date{OST ASIC Course --- 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+% =========================================================================
+\section{One Container, One Pin}
+% =========================================================================
+
+\begin{frame}{The Problem: an EDA Tool Zoo}
+  A full RTL-to-GDS flow needs many independent programs:
+  \begin{itemize}
+    \item a simulator, a lint engine, a synthesizer, a placer, a router,
+          a static timing analyzer, a layout editor, a DRC engine \ldots
+    \item \ldots plus a PDK, a cross-compiler, and dozens of libraries
+          they all depend on.
+  \end{itemize}
+  \vspace{1ex}
+  Each moves at its own pace. A flow that works today can break after any
+  single upgrade.
+  \begin{block}{Our answer}
+    One Docker image containing \emph{all} tools, pinned to \emph{one} tag.
+    Everyone --- student laptop, lab machine, CI runner --- runs byte-identical
+    tool versions.
+  \end{block}
+\end{frame}
+
+\begin{frame}[fragile]{IIC-OSIC-TOOLS: the Whole Stack in One Image}
+  \begin{itemize}
+    \item Maintained by H.~Pretl's group (Institute for Integrated Circuits,
+          JKU Linz): open EDA tools plus open PDKs in a single container
+          image, built for x86-64 and arm64 hosts.\footnote{\tiny
+          \url{https://github.com/iic-jku/IIC-OSIC-TOOLS} (H. Pretl, JKU Linz).}
+    \item Croc pins the exact tag in its compose file --- and supports no
+          other version:
+  \end{itemize}
+\begin{lstlisting}[language=bash]
+# croc/docker-compose.yml (excerpt)
+services:
+  pulp-docker:
+    image: hpretl/iic-osic-tools:2025.12
+    volumes:
+      - ./:/fosic/designs/croc
+\end{lstlisting}
+  \begin{itemize}
+    \item The image is large (order of 4--5 GB\footnote{\tiny Size note per
+          \repofile{ci/run.sh}; pin per \repofile{croc/docker-compose.yml}.}):
+          pull it once, before the first lab session.
+  \end{itemize}
+  \labref{Lab 1}
+\end{frame}
+
+\begin{frame}[fragile]{Reproducibility as an Engineering Value}
+  ``Works on my machine'' is not a result. Our CI design:\footnote{\tiny
+  \repofile{ci/run.sh}; container invocation mirrors
+  \repofile{croc/.github/actions/oseda-cmd/action.yml}.}
+\begin{lstlisting}[language=bash]
+ci/run.sh lint    # Verilator lint of our RTL
+ci/run.sh sim     # build sw + Verilator smoke sim
+ci/run.sh synth   # Yosys synthesis check (IHP SG13G2)
+\end{lstlisting}
+  \begin{itemize}
+    \item One script is the single entrypoint for every check, on your
+          laptop \emph{and} on GitHub Actions.
+    \item Outside the container it re-launches itself inside the image;
+          the \texttt{image:tag} is parsed at runtime from
+          \texttt{croc/docker-compose.yml} --- one source of truth for the pin.
+    \item Consequence: ``passes locally'' and ``passes on CI'' mean the
+          same thing.
+  \end{itemize}
+  \labref{Lab 1}
+\end{frame}
+
+% =========================================================================
+\section{The Tools, One by One}
+% =========================================================================
+
+\begin{frame}{Verilator: Compiled, Cycle-Based Simulation}
+  \begin{itemize}
+    \item Translates (System)Verilog into optimized C++, compiles it into a
+          native executable --- no interpretation at runtime.\footnote{\tiny
+          \url{https://verilator.org}; croc's build flags in
+          \repofile{croc/verilator/run\_verilator.sh}.}
+    \item Two-state by default (0/1, no X/Z propagation): fast, but optimistic
+          about uninitialized logic compared to 4-state simulators.
+    \item Croc builds with \texttt{--timing}: supports the delays and event
+          controls its testbench uses.
+    \item What it does \emph{not} model: analog effects, gate-level SDF
+          delays, sub-cycle glitches.
+  \end{itemize}
+  \begin{block}{Role in our flow}
+    RTL functional simulation and lint --- the tool you will run most often.
+  \end{block}
+  \labref{Lab 1}
+\end{frame}
+
+\begin{frame}{Yosys + yosys-slang + ABC: Synthesis}
+  \begin{itemize}
+    \item Yosys (C.~Wolf, YosysHQ): the open-source RTL synthesis framework ---
+          reads RTL, elaborates, optimizes, writes gate-level
+          netlists.\footnote{\tiny \url{https://yosyshq.net};
+          \url{https://github.com/povik/yosys-slang};
+          ABC: logic synthesis and verification system, UC Berkeley.}
+    \item yosys-slang (M.~Povi\v{s}er): a SystemVerilog frontend plugin built
+          on the slang parser --- handles the modern SV constructs Croc uses.
+    \item ABC (UC Berkeley): logic optimization and technology mapping onto
+          the IHP SG13G2 standard cells.
+  \end{itemize}
+  \begin{block}{Role in our flow}
+    SystemVerilog $\rightarrow$ optimized gate-level netlist
+    (\texttt{croc\_yosys.v}) + area/hierarchy reports.
+  \end{block}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{OpenROAD: Physical Implementation}
+  \begin{itemize}
+    \item Born from DARPA's IDEA program: an autonomous, open-source
+          RTL-to-GDSII flow, ``no human in the loop'' as the stated
+          goal.\footnote{\tiny Ajayi et al., ``Toward an Open-Source Digital
+          ASIC Flow'', DAC 2019; \url{https://theopenroadproject.org}.}
+    \item One binary covers floorplanning, power grid, placement, clock tree
+          synthesis, routing, and finishing.
+    \item Embeds OpenSTA, the static timing engine --- the same timer produces
+          our signoff-style timing reports.
+    \item Ships a GUI: load a checkpoint, inspect placement, routing
+          congestion, and timing paths visually.
+  \end{itemize}
+  \begin{block}{Role in our flow}
+    Gate-level netlist $\rightarrow$ placed, clocked, routed design (DEF)
+    with timing reports.
+  \end{block}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{KLayout: Layout, Finishing, Signoff}
+  \begin{itemize}
+    \item By M.~Koefferlein: the standard open-source GDS/OASIS viewer and
+          editor, with a scripting API and a DRC engine.\footnote{\tiny
+          \url{https://klayout.de} (M. Koefferlein).}
+    \item In Croc it runs in batch mode: merge the routed DEF with the PDK
+          cell layouts into GDS, generate the seal ring, add metal and activ
+          fill.
+    \item Interactively, it is how you \emph{look at} your chip: layers,
+          cells, measurements.
+  \end{itemize}
+  \begin{block}{Role in our flow}
+    DEF + PDK cells $\rightarrow$ final \texttt{croc.gds.gz}; physical
+    finishing steps before signoff.
+  \end{block}
+  \labref{Lab 6}
+\end{frame}
+
+\begin{frame}{RISC-V GNU Toolchain: the Software Side}
+  \begin{itemize}
+    \item Cross-compiler inside the container:
+          \texttt{riscv64-unknown-elf-gcc} building 32-bit bare-metal
+          binaries with \texttt{-march=rv32i\_zicsr -mabi=ilp32}.\footnote{\tiny
+          \repofile{croc/sw/Makefile}.}
+    \item Bare metal means: no OS --- \texttt{crt0.S} sets up the stack,
+          \texttt{link.ld} places code and data into Croc's SRAM.
+    \item Output: an ELF that the simulated (or real) debug module loads over
+          JTAG.
+  \end{itemize}
+  \begin{block}{Role in our flow}
+    Builds every C test program --- including the TDC driver and interrupt
+    tests you will write.
+  \end{block}
+  \labref{Lab 3}
+\end{frame}
+
+\begin{frame}{Bender: One Source of Truth for File Lists}
+  \begin{itemize}
+    \item Dependency and source-file manager from the PULP ecosystem
+          (pulp-platform).\footnote{\tiny
+          \url{https://github.com/pulp-platform/bender};
+          \repofile{croc/Bender.yml}; invocations in
+          \repofile{croc/verilator/run\_verilator.sh} and
+          \repofile{croc/yosys/run\_synthesis.sh}.}
+    \item \texttt{Bender.yml} declares sources, include dirs, defines, and
+          targets; \texttt{bender} emits tool-specific file lists from it.
+    \item Both \texttt{run\_verilator.sh} and \texttt{run\_synthesis.sh} call
+          it --- simulation and synthesis always agree on \emph{which} files,
+          in \emph{which} order, with \emph{which} defines.
+  \end{itemize}
+  \begin{block}{Role in our flow}
+    When you add TDC RTL files, you register them once and every tool
+    sees them.
+  \end{block}
+  \labref{Lab 3}
+\end{frame}
+
+% =========================================================================
+\section{Croc Anatomy}
+% =========================================================================
+
+\begin{frame}{Croc: an Educational SoC, Silicon-Proven}
+  \begin{itemize}
+    \item From ETH Zurich and the University of Bologna (PULP team): a
+          deliberately small RISC-V SoC for teaching the \emph{entire}
+          flow.\footnote{\tiny Croc platform paper, arXiv:2502.05090;
+          \url{https://github.com/pulp-platform/croc}.}
+    \item Core: CVE2 --- a minimal fork of the Ibex rv32 core; interconnect:
+          OBI v1.6.0 (OpenHW Group bus protocol).\footnote{\tiny OBI spec:
+          \url{https://github.com/openhwgroup/obi}.}
+    \item First taped out in November 2024 as chip \emph{MLEM} on IHP SG13G2;
+          silicon-verified in early 2026.
+    \item Used at scale: ETH's open-source VLSI course ran 65 students /
+          33 projects on it; 30 manufacturable layouts, 5 student designs
+          fabricated.\footnote{\tiny Open-source VLSI course report,
+          arXiv:2606.25673; course material at \url{https://vlsi.ethz.ch}
+          (CC BY).}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Croc Block Diagram}
+  \vspace{-0.5ex}
+  \begin{center}
+  \begin{tikzpicture}[node distance=2mm and 9mm, font=\scriptsize,
+      stage/.append style={minimum height=1.5em, minimum width=8em}]
+    \node[stage] (core) {CVE2 core (Ibex fork, rv32)};
+    \node[stage, below=4mm of core] (dbg) {riscv-dbg (JTAG)};
+    \node[stage, right=of $(core.east)!0.5!(dbg.east)$,
+          minimum height=7em, minimum width=3em] (xbar) {OBI\\xbar};
+    \node[stage, right=of xbar.north east, anchor=north west,
+          yshift=4mm] (rom) {bootrom};
+    \node[stage, below=of rom] (ctrl) {soc\_ctrl};
+    \node[stage, below=of ctrl] (per) {UART, GPIO, timer, CLINT};
+    \node[stage, below=of per] (s0) {SRAM bank 0 (2 KiB)};
+    \node[stage, below=of s0] (s1) {SRAM bank 1 (2 KiB)};
+    \node[stage, below=of s1, fill=orange!20] (usr)
+          {user domain: \texttt{user\_tdc} (you!)};
+    \node[below=5mm of dbg, align=center, font=\tiny] (irqlbl)
+          {4 user IRQs\\(fast irq 20--23)};
+    \draw[flow] (core) -- (xbar.west |- core);
+    \draw[flow] (dbg) -- (xbar.west |- dbg);
+    \foreach \n in {rom, ctrl, per, s0, s1, usr}
+      \draw[flow] (xbar.east |- \n) -- (\n);
+    \draw[flow, dashed] (usr.west) to[out=180, in=180, looseness=1.1]
+      (core.west);
+  \end{tikzpicture}
+  \end{center}
+  \vspace{-1.5ex}
+  {\footnotesize Managers left, subordinates right; the user domain is where
+  all course work happens.}
+\end{frame}
+
+\begin{frame}{Memory Map and Boot}
+  \begin{center}
+  {\small
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Region & Address range & Contents \\
+    \midrule
+    Peripherals & \texttt{0x0000\_0000}--\texttt{0x1000\_0000} &
+      bootrom, soc\_ctrl, UART, GPIO, \ldots \\
+    SRAM bank 0 & \texttt{0x1000\_0000}--\texttt{0x1000\_0800} &
+      2 KiB (512 x 32-bit words) \\
+    SRAM bank 1 & \texttt{0x1000\_0800}--\texttt{0x1000\_1000} &
+      2 KiB (512 x 32-bit words) \\
+    User domain & \texttt{0x2000\_0000}--\texttt{0x8000\_0000} &
+      your peripherals (TDC) \\
+    \bottomrule
+  \end{tabular}}
+  \end{center}
+  \begin{itemize}
+    \item 4 KiB of SRAM total, in 2 banks --- code \emph{and} data live here.
+    \item Boot is JTAG-only: no flash, no boot media. The debug module writes
+          your program into SRAM over JTAG and releases the core at the SRAM
+          start address.\footnote{\tiny Address map, bank sizes, and
+          \texttt{BootAddr} in \repofile{croc/rtl/croc\_pkg.sv}.}
+    \item Practical limit: your TDC test programs must fit in 4 KiB.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The User Domain: Your Sandbox}
+  \begin{itemize}
+    \item \texttt{user\_domain.sv} is the designated extension point: it
+          receives an OBI subordinate port for the whole
+          \texttt{0x2000\_0000} region.\footnote{\tiny
+          \repofile{croc/rtl/user\_domain.sv};
+          IRQ wiring in \repofile{croc/rtl/croc\_domain.sv}.}
+    \item It also drives 4 interrupt lines back to the core; they arrive as
+          RISC-V fast interrupts 20--23.
+    \item As shipped, it is a stub: \texttt{assign interrupts\_o = '0;} ---
+          you replace this.
+    \item Design consequence: nothing you build can break the core SoC's
+          address map; the xbar isolates your region.
+  \end{itemize}
+  \labref{Lab 3} \quad \labref{Lab 4}
+\end{frame}
+
+\begin{frame}{What We Add: a PET-Flavored TDC}
+  Per the canonical spec:\footnote{\tiny \repofile{docs/design/tdc-spec.md}
+  --- the single source of truth for the register map; labs, RTL, and
+  software must match it.}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}
+        \item \texttt{user\_tdc}: OBI subordinate at
+              \texttt{croc\_pkg::UserBaseAddr}.
+        \item 4 async event inputs, 2-FF synchronized, rising-edge detected.
+        \item 28-bit free-running coarse counter; resolution = one clock
+              period.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \begin{itemize}
+        \item Shared timestamp FIFO, depth 16.
+        \item Coincidence unit on ch 0/1 with a programmable window.
+        \item One IRQ line: coincidence and/or FIFO threshold.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{1ex}
+  PET context: two detector channels fire on gamma photons; the TDC
+  timestamps events and flags pairs inside the coincidence window.
+  \\[1ex]
+  \labref{Lab 2} \quad \labref{Lab 3} \quad \labref{Lab 4} \quad
+  {\footnotesize (optional fine delay line: \labref{Lab 7})}
+\end{frame}
+
+% =========================================================================
+\section{Driving the Flow}
+% =========================================================================
+
+\begin{frame}{The Flow at a Glance}
+  \begin{center}
+  \begin{tikzpicture}[node distance=3mm and 5mm, font=\scriptsize,
+      stage/.append style={minimum width=5em, minimum height=2.2em},
+      artifact/.append style={minimum height=1.6em, font=\tiny\ttfamily}]
+    \node[stage] (rtl) {RTL + C sw};
+    \node[stage, right=of rtl] (ver) {Verilator\\simulate};
+    \node[stage, right=of ver] (yos) {Yosys\\synthesize};
+    \node[stage, right=of yos] (orx) {OpenROAD\\place \& route};
+    \node[stage, right=of orx] (kla) {KLayout\\finish};
+    \draw[flow] (rtl) -- (ver);
+    \draw[flow] (ver) -- (yos);
+    \draw[flow] (yos) -- (orx);
+    \draw[flow] (orx) -- (kla);
+    \node[artifact, below=of ver] (a1) {pass/fail, traces};
+    \node[artifact, below=of yos] (a2) {croc\_yosys.v};
+    \node[artifact, below=of orx] (a3) {croc.def + reports};
+    \node[artifact, below=of kla] (a4) {croc.gds.gz};
+    \draw[flow] (ver) -- (a1);
+    \draw[flow] (yos) -- (a2);
+    \draw[flow] (orx) -- (a3);
+    \draw[flow] (kla) -- (a4);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item Each stage is one shell script inside \texttt{croc/}; each produces
+          inspectable artifacts.
+    \item Iterate at the cheapest stage that catches your bug: simulation is
+          seconds, the backend is tens of minutes.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Stage 1: Simulate with Verilator}
+\begin{lstlisting}[language=bash]
+cd croc/verilator
+./run_verilator.sh --build --run
+\end{lstlisting}
+  \begin{itemize}
+    \item Builds the software, verilates the SoC (with \texttt{--timing}),
+          runs the testbench; UART output appears on your terminal.
+    \item The testbench clocks the SoC at 20 MHz
+          (\texttt{TB\_FREQUENCY} in \texttt{sw/config.h})\footnote{\tiny
+          \repofile{croc/sw/config.h}: \texttt{TB\_FREQUENCY} =
+          \texttt{20000000}; ASIC constraint in
+          \repofile{croc/openroad/src/constraints.sdc}.} --- the ASIC target
+          is 100 MHz. Simulation frequency and silicon frequency are
+          different knobs; UART baud math uses the simulation one.
+  \end{itemize}
+  \labref{Lab 1}
+\end{frame}
+
+\begin{frame}[fragile]{Stage 2: Synthesize with Yosys}
+\begin{lstlisting}[language=bash]
+cd croc/yosys
+./run_synthesis.sh --synth
+\end{lstlisting}
+  Artifacts (under \texttt{croc/yosys/}):\footnote{\tiny
+  \repofile{croc/yosys/run\_synthesis.sh}; \texttt{croc\_area.rpt} is the
+  file croc's own CI checks.}
+  \begin{center}
+  {\scriptsize
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    File & Contents \\
+    \midrule
+    \texttt{out/croc\_yosys.v} & gate-level netlist
+      (\texttt{-norename} keeps module hierarchy) \\
+    \texttt{reports/croc\_synth.rpt} & \texttt{check} --- warnings, latches,
+      multiple drivers \\
+    \texttt{reports/croc\_area.rpt} & \texttt{stat} --- cell counts and area \\
+    \texttt{reports/croc\_instances.rpt} & macro instances (the SRAMs) \\
+    \bottomrule
+  \end{tabular}}
+  \end{center}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}[fragile]{Stage 3: Place and Route with OpenROAD}
+\begin{lstlisting}[language=bash]
+cd croc/openroad
+./run_backend.sh --all    # or one stage at a time
+\end{lstlisting}
+  \vspace{-1ex}
+  \begin{center}
+  {\scriptsize
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Stage & Flag & Does \\
+    \midrule
+    01 & \texttt{--floorplan} & init, floorplan, power grid \\
+    02 & \texttt{--placement} & netlist repair + placement \\
+    03 & \texttt{--cts}       & clock tree synthesis \\
+    04 & \texttt{--routing}   & global + detailed routing \\
+    05 & \texttt{--finishing} & filler cells, outputs \\
+    \bottomrule
+  \end{tabular}}
+  \end{center}
+  \begin{itemize}
+    \item Top module is \texttt{croc\_chip}: the SoC \emph{plus} the pad
+          frame.
+    \item Constraints: \texttt{clk\_sys} at 10.0 ns (100 MHz); three clocks
+          (\texttt{clk\_sys}, \texttt{clk\_jtg}, \texttt{clk\_rtc}) declared
+          asynchronous.\footnote{\tiny
+          \repofile{croc/openroad/src/constraints.sdc};
+          \repofile{croc/openroad/run\_backend.sh}.}
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{Reading the Backend Reports}
+  \begin{itemize}
+    \item \texttt{reports/05\_croc.final.rpt} --- the one to read first:
+          \texttt{check\_setup}, \texttt{report\_tns}, \texttt{report\_wns},
+          \texttt{report\_worst\_slack}, and full min/max
+          \texttt{report\_checks} with slew, capacitance, and
+          fanout.\footnote{\tiny Report contents verified in
+          \repofile{croc/openroad/reports/} after a full run of
+          \repofile{croc/openroad/run\_backend.sh}.}
+    \item \texttt{reports/04\_croc\_route\_drc.rpt} --- routing DRC
+          violations; must be clean before finishing.
+    \item Negative worst slack at 100 MHz $\rightarrow$ your TDC logic is on
+          the critical path: pipeline it or simplify it.
+    \item The OpenROAD GUI can replay any stage checkpoint for visual
+          debugging.
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}[fragile]{Stage 4: Finish with KLayout}
+\begin{lstlisting}[language=bash]
+cd croc/klayout
+./run_finishing.sh --gds          # DEF -> GDS merge
+./run_finishing.sh --seal         # add seal ring
+./run_finishing.sh --fill-metal   # metal fill
+./run_finishing.sh --fill-activ   # activ fill (slow)
+\end{lstlisting}
+  \begin{itemize}
+    \item Merges the routed DEF with PDK cell layouts (std cells, SRAM
+          macros, IO, bondpads) into \texttt{out/croc.gds.gz}.\footnote{\tiny
+          \repofile{croc/klayout/run\_finishing.sh};
+          \texttt{PROJ\_NAME} defaults to \texttt{croc} in
+          \repofile{croc/env.sh}.}
+    \item Seal ring and fill are foundry requirements: mechanical protection
+          and uniform layer density.
+    \item The result is what a shuttle actually manufactures.
+  \end{itemize}
+  \labref{Lab 6}
+\end{frame}
+
+\begin{frame}{Which Lab Runs What}
+  \begin{center}
+  {\scriptsize
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Lab & Main command & Key artifact \\
+    \midrule
+    Lab 1 & \texttt{run\_verilator.sh --build --run} &
+      helloworld UART output \\
+    Lab 2 & \texttt{ci/run.sh lint} + own testbench &
+      lint-clean counter + edge detector \\
+    Lab 3 & \texttt{run\_verilator.sh --build --run} &
+      full-SoC sim: C driver reads TDC regs \\
+    Lab 4 & \texttt{run\_verilator.sh --build --run} &
+      coincidence IRQ handled in software \\
+    Lab 5 & \texttt{run\_synthesis.sh --synth};
+            \texttt{run\_backend.sh --all} &
+      area + timing reports \\
+    Lab 6 & \texttt{run\_finishing.sh --gds --seal} &
+      \texttt{croc.gds.gz}, DRC-checked \\
+    Lab 7 (opt.) & sim + synthesis rerun &
+      tapped-delay-line fine TDC \\
+    \bottomrule
+  \end{tabular}}
+  \end{center}
+  \vspace{1ex}
+  {\footnotesize Lab progression per \repofile{docs/design/tdc-spec.md};
+  flow scripts under \repofile{croc/verilator/}, \repofile{croc/yosys/},
+  \repofile{croc/openroad/}, \repofile{croc/klayout/}.}
+\end{frame}
+
+% =========================================================================
+\section{Where Things Live}
+% =========================================================================
+
+\begin{frame}[fragile]{The Course Repository}
+\begin{lstlisting}[language=bash]
+asic_example_course/
+|-- labs/                  # lab1-environment ... lab6-signoff-tapeout
+|   `-- lab7-fine-tdl.md   # optional advanced lab
+|-- docs/design/tdc-spec.md  # canonical TDC spec (source of truth)
+|-- ci/run.sh              # lint / sim / synth, in the pinned image
+`-- croc/                  # git submodule: the SoC + flow + PDK
+\end{lstlisting}
+  \begin{itemize}
+    \item The TDC spec outranks slides and lab text: if they disagree, the
+          spec wins --- fix the spec first, then propagate.
+    \item \texttt{croc/} is pinned at a specific commit, like the Docker
+          image tag: same reproducibility idea, applied to source.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Inside the Croc Submodule}
+\begin{lstlisting}[language=bash]
+croc/
+|-- rtl/           # SoC sources; user_domain.sv is yours
+|-- sw/            # bare-metal C: crt0.S, link.ld, helloworld.c
+|-- verilator/     # run_verilator.sh, file lists
+|-- yosys/         # run_synthesis.sh, scripts/, reports/
+|-- openroad/      # run_backend.sh, src/constraints.sdc, reports/
+|-- klayout/       # run_finishing.sh, scripts/
+|-- ihp13/pdk/     # IHP SG13G2 open PDK (submodule)
+`-- docker-compose.yml   # the tool-version pin
+\end{lstlisting}
+  {\footnotesize The PDK ships inside the design repo: cells, liberty timing
+  models, layout data.\footnote{\tiny
+  \url{https://github.com/IHP-GmbH/IHP-Open-PDK}; typical-corner liberty at
+  \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lib/sg13g2\_stdcell\_typ\_1p50V\_25C.lib}.}}
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \begin{itemize}
+    \item One pinned container (\texttt{hpretl/iic-osic-tools:2025.12}) makes
+          every result reproducible --- locally and in CI.
+    \item Four tools, four roles: Verilator simulates, Yosys+ABC map to
+          gates, OpenROAD places and routes, KLayout finishes the GDS.
+    \item Croc gives you a working, silicon-proven SoC; you only touch the
+          user domain at \texttt{0x2000\_0000} --- and its 4 IRQ lines.
+    \item Every flow stage is one script with named reports: learn where
+          they are, read them after every run.
+    \item If it is not in \repofile{docs/design/tdc-spec.md}, it is not the
+          spec.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section*{References}
+% =========================================================================
+
+\begin{frame}[allowframebreaks]{References}
+  \begin{thebibliography}{99}
+    \bibitem{croc} PULP Platform, \emph{Croc SoC},
+      \url{https://github.com/pulp-platform/croc} (ETH Zurich / University
+      of Bologna).
+    \bibitem{crocpaper} Croc platform paper, arXiv:2502.05090, 2025.
+    \bibitem{coursepaper} Open-source VLSI course report (65 students, 33
+      projects, 5 fabricated student designs), arXiv:2606.25673, 2026.
+    \bibitem{ethwiki} ETH Zurich VLSI course material,
+      \url{https://vlsi.ethz.ch} (CC BY).
+    \bibitem{iicosic} H. Pretl et al., \emph{IIC-OSIC-TOOLS}, JKU Linz,
+      \url{https://github.com/iic-jku/IIC-OSIC-TOOLS}.
+    \bibitem{yosys} C. Wolf et al., \emph{Yosys Open SYnthesis Suite},
+      YosysHQ, \url{https://yosyshq.net}.
+    \bibitem{slang} M. Povi\v{s}er, \emph{yosys-slang},
+      \url{https://github.com/povik/yosys-slang}.
+    \bibitem{verilator} \emph{Verilator}, \url{https://verilator.org}.
+    \bibitem{openroad} T. Ajayi et al., ``Toward an Open-Source Digital ASIC
+      Flow,'' \emph{Proc. DAC}, 2019; \url{https://theopenroadproject.org}.
+    \bibitem{klayout} M. Koefferlein, \emph{KLayout},
+      \url{https://klayout.de}.
+    \bibitem{obi} OpenHW Group, \emph{Open Bus Interface (OBI)
+      Specification}, \url{https://github.com/openhwgroup/obi}.
+    \bibitem{ihppdk} IHP GmbH, \emph{IHP Open PDK (SG13G2)},
+      \url{https://github.com/IHP-GmbH/IHP-Open-PDK}.
+    \bibitem{bender} PULP Platform, \emph{Bender},
+      \url{https://github.com/pulp-platform/bender}.
+    \bibitem{tt} \emph{Tiny Tapeout}, \url{https://tinytapeout.com}.
+    \bibitem{swisschips} \emph{SwissChips} initiative (CSEM/EPFL/ETH,
+      SERI-funded), \url{https://swisschips.ethz.ch}.
+    \bibitem{kaeslin} H. Kaeslin, \emph{Digital Integrated Circuit Design:
+      From VLSI Architectures to CMOS Fabrication}, Cambridge University
+      Press.
+    \bibitem{weste} N. Weste and D. Harris, \emph{CMOS VLSI Design}, Pearson.
+  \end{thebibliography}
+\end{frame}
+
+\end{document}

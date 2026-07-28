@@ -117,7 +117,8 @@ asic_example_course/
 |-- docs/
 |   |-- design/     # canonical specs, starting with the TDC spec
 |   `-- student/    # background reading for the labs
-|-- labs/       # the six lab handouts (lab1-environment.md ... lab6-signoff-tapeout.md)
+|-- labs/       # the lab handouts (lab1-environment.md ... lab7-fine-tdl.md)
+|-- lectures/   # LaTeX Beamer lecture series (8 decks, Warsaw theme, see lectures/README.md)
 |-- ci/         # scripts shared between CI and humans (container wrapper)
 `-- .github/    # GitHub Actions workflows and composite actions
 ```
@@ -182,10 +183,12 @@ cd ../klayout  && ./run_finishing.sh --gds     # -> klayout/out/croc.gds.gz
 | [Lab 4](labs/lab4-coincidence-irq.md) | Coincidence & interrupts | Add the coincidence window logic, wire the interrupt, and verify with a software test and stimulus generation. |
 | [Lab 5](labs/lab5-synthesis-pnr.md) | Synthesis & place-and-route | Run Yosys and OpenROAD on IHP SG13G2; read and interpret timing and area reports. |
 | [Lab 6](labs/lab6-signoff-tapeout.md) | Signoff & tapeout prep | KLayout GDS finishing and DRC; the Tiny Tapeout (IHP shuttle) submission path. |
+| [Lab 7](labs/lab7-fine-tdl.md) *(optional)* | Fine time: tapped delay line | Advanced track: sub-cycle interpolation (~350 ps to ~50 ps bins) with standard cells, STA characterization, and a calibration procedure. |
 
 Lab numbering and scope are canonical in the
 [TDC spec](docs/design/tdc-spec.md); if a lab and the spec ever disagree, the
-spec wins.
+spec wins. Labs 1–6 are the core course; Lab 7 is an optional advanced
+extension specified as a draft (v0.2) section of the spec.
 
 ## Documentation index
 
@@ -193,6 +196,7 @@ spec wins.
 |----------|----------|
 | [docs/design/tdc-spec.md](docs/design/tdc-spec.md) | **Canonical TDC specification**: register map, behavior, interfaces, and the lab progression. The single source of truth. |
 | [docs/student/04-tdc-theory.md](docs/student/04-tdc-theory.md) | TDC and PET theory: why coincidence timing works, what a real coincidence window looks like, and where fine (delay-line / Vernier) interpolation would come in. |
+| [lectures/README.md](lectures/README.md) | **Lecture series**: eight Beamer decks — ASIC basics, technology & PDK, commercial EDA, our open stack, synthesis, backend, signoff, production — cross-referenced to the labs. |
 
 Student-facing background documents live under `docs/student/` and are
 referenced from the labs where you need them. Upstream references worth

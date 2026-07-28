@@ -1,0 +1,583 @@
+\documentclass[aspectratio=169]{beamer}
+\input{common/preamble.tex}
+
+\title{Synthesis in Depth: From SystemVerilog to Gates}
+\subtitle{Lecture 5}
+\date{OST ASIC Course --- 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+% =========================================================================
+\section{The Contract}
+% =========================================================================
+
+\begin{frame}{Where we are in the flow}
+  \begin{center}
+  \begin{tikzpicture}[node distance=4mm and 4mm]
+    \node[stage] (rtl) {RTL\\(SystemVerilog)};
+    \node[stage, right=of rtl] (sim) {Verilator\\(Lecture 4)};
+    \node[stage, right=of sim, fill=blue!25] (syn) {Yosys\\\textbf{this lecture}};
+    \node[stage, right=of syn] (pnr) {OpenROAD\\(Lecture 6)};
+    \node[stage, right=of pnr] (gds) {KLayout\\signoff};
+    \draw[flow] (rtl) -- (sim);
+    \draw[flow] (sim) -- (syn);
+    \draw[flow] (syn) -- (pnr);
+    \draw[flow] (pnr) -- (gds);
+    \node[artifact, below=of syn] (net) {out/croc\_yosys.v};
+    \draw[flow] (syn) -- (net);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item Synthesis turns your \emph{behavioral} RTL into a
+          \emph{structural netlist} of IHP SG13G2 standard cells.
+    \item One command: \texttt{yosys/run\_synthesis.sh --synth}; input
+          \texttt{src/croc.flist}, output netlist plus the reports we
+          dissect today.\footnote{\tiny
+          \repofile{croc/yosys/run\_synthesis.sh},
+          \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}}
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{The contract: what synthesis promises}
+  \begin{block}{The only guarantee}
+    The netlist computes the \textbf{same values at the register and port
+    boundaries, cycle for cycle}, as your RTL under zero-delay
+    (``ideal clock'') semantics. Nothing else is preserved.
+  \end{block}
+  \begin{itemize}
+    \item \textbf{Fair game for the optimizer:} signal names, module
+          structure, gate count, logic style, redundancy, your carefully
+          hand-balanced expression trees.
+    \item \textbf{Not part of the contract:} internal timing, glitches,
+          the \emph{shape} of combinational logic between registers.
+    \item This is why RTL must be written for \emph{values at clock edges},
+          never for waveform shapes between them.\footnote{\tiny
+          H. Kaeslin, \emph{Digital Integrated Circuit Design}, Cambridge
+          Univ.\ Press -- synthesis as refinement of register-transfer
+          semantics.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Consequences of the contract}
+  \begin{itemize}
+    \item You will \textbf{not ``see'' your RTL in the netlist}: expressions
+          are rewritten, shared, and mapped; a single RTL line can dissolve
+          into dozens of cells -- or into nothing.
+    \item Logic whose output provably never differs from another net is
+          \textbf{merged}; logic that never reaches an output or register is
+          \textbf{deleted}.
+    \item Constants propagate: a parameter tied to zero can erase whole
+          blocks you thought you instantiated.
+    \item Debugging therefore happens at boundaries the tool must keep:
+          ports, registers, and modules explicitly marked
+          \texttt{keep\_hierarchy} (croc pins its major blocks this
+          way).\footnote{\tiny \texttt{setattr -set keep\_hierarchy 1} on
+          \texttt{croc\_soc}, \texttt{user\_domain}, \texttt{core\_wrap},
+          \ldots\ in \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Teaser: the delay chain that vanished}
+  \begin{itemize}
+    \item Lab 7 (optional) builds a fine time-to-digital interpolator: a
+          \textbf{tapped delay line} of identical delay cells, each tap
+          sampled by a flip-flop.
+    \item To the optimizer, 30 buffers in a row compute\ldots\ the identity
+          function. Perfectly redundant $\rightarrow$ collapsed to a wire.
+          \textbf{The netlist contains one flip-flop where 30 should
+          be.}\footnote{\tiny \repofile{labs/lab7-fine-tdl.md} -- the
+          documented failure mode of the naive TDL.}
+    \item The fix is a \emph{statement about intent}: instantiate the
+          \texttt{sg13g2} delay cells directly and mark each instance
+          \texttt{(* keep *)} -- ``this cell is observable, do not touch''.
+    \item Lesson for today: whenever your design's function lives in
+          \emph{analog properties of specific cells}, you must step outside
+          the synthesis contract explicitly.
+  \end{itemize}
+  \labref{Lab 7}
+\end{frame}
+
+% =========================================================================
+\section{Front End: Parse and Elaborate}
+% =========================================================================
+
+\begin{frame}[fragile]{Reading SystemVerilog: yosys-slang}
+  Croc uses the \texttt{slang}-based frontend as a Yosys plugin -- full
+  SystemVerilog, unlike Yosys' built-in reader.\footnote{\tiny
+  github.com/povik/yosys-slang (M.\ Poviser); invocation:
+  \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}}
+\begin{lstlisting}[language=Tcl]
+yosys plugin -i slang.so
+yosys read_slang --top $top_design -f $sv_flist \
+        --compat-mode --keep-hierarchy \
+        --allow-use-before-declare --ignore-unknown-modules
+\end{lstlisting}
+  \begin{itemize}
+    \item \textbf{Elaboration} resolves parameters, unrolls
+          \texttt{generate} loops, sizes every vector: the design becomes a
+          concrete hierarchy of module instances.
+    \item Each parameterization is uniquified as
+          \texttt{<module>\$<instance>} -- that is why croc's keep-hierarchy
+          patterns match \texttt{t:user\_domain\$*}.
+    \item No parameters remain past this point -- your TDC generics are
+          frozen into the netlist.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{The classic front-end pitfall: latch inference}
+  A combinational block must define its outputs on \textbf{every} path.
+  If a path exists where an output keeps its old value, the language
+  semantics demand \emph{storage} -- the tool must infer a latch:
+\begin{lstlisting}[language=Verilog]
+// BROKEN: "grant" holds its value when neither branch hits
+always_comb begin
+  if (req_a)       grant = 2'b01;
+  else if (req_b)  grant = 2'b10;
+  // req_a == req_b == 0 : grant = ??? -> latch inferred!
+end
+\end{lstlisting}
+  \begin{itemize}
+    \item Same trap with a \texttt{case} that misses arms and has no
+          \texttt{default}, or an output assigned in only some branches.
+    \item This is not a tool quirk: simulation shows the same
+          value-holding behavior, so it usually \emph{simulates fine} and
+          bites in synthesis.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{The fix: make every path explicit}
+\begin{lstlisting}[language=Verilog]
+// FIXED: default assignment covers all paths
+always_comb begin
+  grant = 2'b00;            // default first, always
+  if (req_a)       grant = 2'b01;
+  else if (req_b)  grant = 2'b10;
+end
+\end{lstlisting}
+  \begin{itemize}
+    \item Rule of thumb: \textbf{first line of every \texttt{always\_comb}
+          assigns a default to every output} of the block.
+    \item For \texttt{case}: always write \texttt{default:}, even if you
+          believe the selector is exhaustive.
+    \item In Lab 5 you run \texttt{yosys check} on the whole SoC including
+          your TDC: \textbf{any inferred latch is an RTL bug} -- fix and
+          re-run.\footnote{\tiny \repofile{labs/lab5-synthesis-pnr.md};
+          check output lands in \repofile{croc/yosys/reports/croc\_synth.rpt}.}
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{Why latches poison an STA flow}
+  \begin{itemize}
+    \item Static timing analysis assumes \textbf{edge-triggered} registers:
+          launch edge $\rightarrow$ path $\rightarrow$ capture edge,
+          cleanly segmented per cycle.
+    \item A level-sensitive latch is \emph{transparent} for half the cycle:
+          paths borrow time across it, the analysis must track when it
+          closes -- not what our scripted flow is set up to check.
+    \item An \emph{inferred} latch is worse: its enable is a decoded
+          condition, not a clock -- glitch-sensitive and unconstrained.
+    \item SG13G2 does ship real latch cells (\texttt{sg13g2\_dlhq\_1},
+          \texttt{sg13g2\_dllrq\_1}, \ldots)\footnote{\tiny
+          \repofile{sg13g2\_stdcell\_typ\_1p20V\_25C.lib} in
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lib/}}
+          -- for experts (clock gating, timing tricks), not for incomplete
+          \texttt{if}s.
+    \item Course policy: \repofile{croc/yosys/reports/croc\_synth.rpt} must
+          be clean. No latches, no multiply-driven nets.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Coarse Optimization}
+% =========================================================================
+
+\begin{frame}[fragile]{The coarse pipeline: optimizing above the gate level}
+  After \texttt{proc} converts processes to netlist form, croc runs a
+  sequence close to Yosys' \texttt{synth -run coarse}:\footnote{\tiny
+  \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}, section
+  ``synth -- coarse''.}
+\begin{lstlisting}[language=Tcl]
+yosys opt_expr        ;# constant folding, expression rewriting
+yosys fsm             ;# FSM extraction and re-encoding
+yosys wreduce         ;# shrink oversized word widths
+yosys peepopt         ;# peephole patterns (shift-mul, ...)
+yosys booth           ;# Booth-encode multipliers
+yosys share           ;# share ALUs across exclusive branches
+yosys memory -nomap   ;# collect $mem cells (keep abstract!)
+yosys opt -full       ;# ... interleaved cleanup passes
+\end{lstlisting}
+  \begin{itemize}
+    \item Still \textbf{technology-independent}: the design is made of
+          generic adders, multiplexers, \texttt{\$mem} blocks -- word-level
+          objects the tool can still reason about.
+    \item This is where big structural wins happen; gate-level mapping
+          later can only polish.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{What the coarse passes buy you}
+  \begin{itemize}
+    \item \textbf{Constant propagation} (\texttt{opt\_expr}): tied-off
+          configuration inputs delete downstream logic -- cheap area, but
+          also the mechanism that eats unprotected delay chains.
+    \item \textbf{Width reduction} (\texttt{wreduce}): a counter compared
+          only against small constants shrinks to the bits actually needed.
+    \item \textbf{Resource sharing} (\texttt{share}): two adders in
+          mutually exclusive \texttt{if} branches become one adder plus
+          multiplexers -- the classic area-vs-speed trade at word level.
+    \item \textbf{FSM re-encoding} (\texttt{fsm}): your state encoding is
+          just a suggestion; unreachable states are pruned.
+    \item Takeaway for your TDC RTL: write \emph{clear} word-level code and
+          let these passes work -- do not hand-optimize gates in
+          SystemVerilog.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Memories: macros, not flip-flops}
+  \begin{itemize}
+    \item \texttt{memory -nomap} keeps memory arrays abstract instead of
+          exploding them into registers -- essential for anything bigger
+          than a small register file.
+    \item Scale check: croc's 4 KiB SRAM is 32768 bits. One
+          \texttt{sg13g2\_dfrbp\_1} flip-flop is about 52.6 um$^2$, so
+          flip-flop storage alone would be on the order of 1.7 mm$^2$ --
+          before any decode logic.\footnote{\tiny Cell area from the PDK
+          liberty \repofile{sg13g2\_stdcell\_typ\_1p20V\_25C.lib}.}
+    \item Croc \textbf{blackboxes} the \texttt{tc\_sram} behavioral model;
+          \texttt{tc\_sram\_impl} instantiates IHP's compiled
+          \texttt{RM\_IHPSG13\_1P} macro cuts.\footnote{\tiny
+          \repofile{croc/ihp13/tc\_sram\_impl.sv};
+          \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}.}
+    \item \repofile{croc/yosys/reports/croc\_instances.rpt} lists these
+          \texttt{RM\_IHPSG13\_*} instances -- your Lab 5 sanity check.
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+% =========================================================================
+\section{Technology Mapping}
+% =========================================================================
+
+\begin{frame}[fragile]{Mapping in two steps: registers, then logic}
+  Generic cells must become real \texttt{sg13g2} cells. Croc does this in
+  two moves:\footnote{\tiny
+  \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}, section
+  ``mapping to technology''.}
+\begin{lstlisting}[language=Tcl]
+yosys dfflibmap -liberty <sg13g2 stdcell .lib>   ;# flip-flops
+set period_ps 10000                              ;# 100 MHz target
+yosys abc -liberty <...> -D $period_ps \
+      -script $abc_comb_script -constr src/abc.constr
+\end{lstlisting}
+  \begin{itemize}
+    \item \texttt{dfflibmap} matches each generic register (reset polarity,
+          enable) to a library flip-flop such as \texttt{sg13g2\_dfrbp\_1}.
+    \item \texttt{abc} then optimizes and maps every
+          \textbf{combinational cloud} between registers against the
+          10\,000 ps target period -- the same 100 MHz constraint the
+          backend uses.\footnote{\tiny Backend:
+          \texttt{TCK\_SYS 10.0} in \repofile{croc/openroad/src/constraints.sdc}.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Inside ABC: AIGs, rewriting, sizing}
+  \begin{itemize}
+    \item ABC (UC Berkeley) represents logic as an \textbf{And-Inverter
+          Graph}; optimization = graph rewriting toward fewer nodes and
+          lower depth.\footnote{\tiny R.\ Brayton, A.\ Mishchenko, ``ABC:
+          An Academic Industrial-Strength Verification Tool'', CAV 2010.}
+    \item Croc's script iterates high-effort delay optimization using
+          \emph{Lazy Man's Synthesis}: precomputed optimal small-function
+          implementations, recorded in an AIG library, replayed during
+          mapping.\footnote{\tiny W.\ Yang, L.\ Wang, A.\ Mishchenko,
+          ``Lazy Man's Logic Synthesis'', ICCAD 2012; script:
+          \repofile{croc/yosys/scripts/abc-opt.script}.}
+    \item After mapping, ABC \textbf{buffers} high-fanout nets and
+          \textbf{resizes} cells (\texttt{buffer -p},
+          \texttt{upsize}/\texttt{dnsize}) against the delay target.
+    \item Delay-vs-area in one sentence: meet the requested period with the
+          fewest, smallest cells -- extra slack is traded back into area
+          and power savings.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The liberty file: the library's datasheet}
+  \begin{itemize}
+    \item Everything ABC and STA know about SG13G2 comes from one text
+          file per corner: the \textbf{liberty} (\texttt{.lib}) file --
+          84 standard cells with function, area, pin capacitances, and
+          timing tables.
+    \item Croc's Yosys flow maps against the typical corner at 1.20 V /
+          25 C.\footnote{\tiny
+          \repofile{croc/yosys/scripts/init\_tech.tcl}:
+          \texttt{sg13g2\_stdcell\_typ\_1p20V\_25C.lib}; the PDK also ships
+          fast/slow and 1.5 V corners under
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lib/}.}
+    \item A corner = (process, voltage, temperature): the backend checks
+          slow and fast corners too; synthesis only needs a representative
+          one to make good mapping choices.
+    \item Open PDK means you can -- and in Lab 7 will -- \textbf{read these
+          numbers yourself} instead of trusting a datasheet
+          summary.\footnote{\tiny github.com/IHP-GmbH/IHP-Open-PDK,
+          open-source 130 nm BiCMOS PDK.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{NLDM: delay is a function of slew and load}
+  \begin{itemize}
+    \item NLDM: per-arc delay is a \textbf{7$\times$7 table}
+          \texttt{cell\_rise(slew, load)}, interpolated; SG13G2 indices:
+          slew 0.0186--2.5074 ns, load 0.001--0.3 pF.
+  \end{itemize}
+  \begin{center}
+  \small
+  \begin{tabular}{@{}lr@{}}
+    \toprule
+    Cell & \texttt{cell\_rise}, min slew/load \\
+    \midrule
+    \texttt{sg13g2\_inv\_1}        & $\sim$15 ps \\
+    \texttt{sg13g2\_buf\_1}        & $\sim$36 ps \\
+    \texttt{sg13g2\_dlygate4sd1\_1} & $\sim$80 ps \\
+    \texttt{sg13g2\_dlygate4sd3\_1} & $\sim$257 ps \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Same corner, 17x spread -- delay cells exist to be
+          slow.\footnote{\tiny Typ.\ 1.50 V / 25 C liberty:
+          \repofile{sg13g2\_stdcell\_typ\_1p50V\_25C.lib} in
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/sg13g2\_stdcell/lib/}.}
+    \item These numbers set the Lab 7 tapped-delay-line \textbf{bin size}
+          -- TDC resolution is a liberty-table entry. \labref{Lab 7}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Drive strengths and tie cells}
+  \begin{itemize}
+    \item Most functions come in several \textbf{drive strengths}
+          (\texttt{buf\_1} \ldots \texttt{buf\_16}): same logic, larger
+          transistors, more load driven per ps -- at more area and input
+          capacitance.
+    \item Upsizing a cell speeds up \emph{its} edge but loads its driver:
+          sizing is a global optimization, which is why ABC iterates
+          \texttt{upsize}/\texttt{dnsize}.
+    \item Leftover constant inputs are not wired to the rails directly:
+          \texttt{hilomap} inserts \textbf{tie cells}
+          (\texttt{sg13g2\_tiehi}/\texttt{tielo}), which drive a clean
+          constant from a proper output stage.\footnote{\tiny
+          \repofile{croc/yosys/scripts/init\_tech.tcl} and
+          \texttt{hilomap} call in
+          \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}.}
+    \item Rationale: transistor gates tied straight to supply are exposed
+          to supply noise and ESD stress; a tie cell buffers them --
+          standard practice in cell-based design.\footnote{\tiny N.\ Weste,
+          D.\ Harris, \emph{CMOS VLSI Design}, Pearson -- standard-cell
+          design conventions.}
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{The Croc Synthesis Flow, Concretely}
+% =========================================================================
+
+\begin{frame}{One command, staged evidence}
+  \texttt{./run\_synthesis.sh --synth} writes one report per stage to
+  \texttt{yosys/reports/}:\footnote{\tiny \texttt{tee}d
+  \texttt{stat}/\texttt{check} calls in
+  \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}.}
+  \begin{center}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Stage & Report & What it shows \\
+    \midrule
+    after elaborate & \texttt{croc\_elaborated.rpt} & raw design, \texttt{stat} \\
+    after coarse opt & \texttt{croc\_abstract.rpt} & word-level, widths \\
+    after techmap & \texttt{croc\_generic.rpt} & generic gates \\
+    final \texttt{check} & \texttt{croc\_synth.rpt} & \textbf{must be clean} \\
+    final \texttt{stat} & \texttt{croc\_area.rpt} & area vs.\ liberty \\
+    macro list & \texttt{croc\_instances.rpt} & \texttt{RM\_IHPSG13\_*} \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{itemize}
+    \item Diff \texttt{elaborated}/\texttt{abstract}/\texttt{generic} to
+          see what each phase did to your TDC. \labref{Lab 5}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The three reports you must actually read}
+  \begin{itemize}
+    \item \textbf{\texttt{croc\_synth.rpt}} -- output of \texttt{yosys
+          check}. Clean means: no inferred latches, no multiply-driven
+          nets, no dangling generic cells. Anything here is \emph{your} bug.
+    \item \textbf{\texttt{croc\_area.rpt}} -- \texttt{stat} with the
+          liberty file: cell histogram and total area. This is the file
+          croc's own CI inspects after every synthesis run.\footnote{\tiny
+          \repofile{croc/.github/scripts/run\_synth\_flow.sh} tails
+          \texttt{reports/croc\_area.rpt}.}
+    \item \textbf{\texttt{croc\_instances.rpt}} -- hard IP: the SRAM macro
+          instances. Two banks expected; if flip-flop counts exploded
+          instead, your memory did not infer.
+    \item Habit to build now: \textbf{a run without reading reports is a
+          run wasted} -- the netlist itself is unreadable, the reports are
+          the interface.
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+\begin{frame}[fragile]{Your RTL vs.\ the netlist, side by side}
+  What you wrote (one register of your TDC coarse counter):
+\begin{lstlisting}[language=Verilog]
+always_ff @(posedge clk_i or negedge rst_ni) begin
+  if (!rst_ni) count_q <= '0;
+  else         count_q <= count_d;
+end
+\end{lstlisting}
+  What \texttt{out/croc\_yosys.v} contains (one bit, schematically):
+\begin{lstlisting}[language=Verilog]
+sg13g2_dfrbp_1 count_q_reg__3 (
+  .CLK(clk_i), .RESET_B(rst_ni),
+  .D(count_d__3),
+  .Q(count_q__3), .Q_N()    // complement output unused
+);
+\end{lstlisting}
+  One \texttt{always\_ff}, $N$ bits $\rightarrow$ $N$ flip-flop cells plus a
+  mapped cloud computing each \texttt{D} input. The \texttt{\_reg} suffix
+  and bit index are all that remains of your name.
+\end{frame}
+
+\begin{frame}{How names and hierarchy (partly) survive}
+  \begin{itemize}
+    \item Before mapping, croc's script works to keep the netlist
+          navigable:\footnote{\tiny ``Preserve flip-flop names'' section of
+          \repofile{croc/yosys/scripts/yosys\_synthesis.tcl}.}
+          \texttt{splitnets} breaks buses into bits, then
+          \texttt{rename -wire -suffix \_reg} names every DFF after the
+          signal it drives, and \texttt{autoname} propagates names to
+          nearby cells.
+    \item Intermediate netlists are written with \texttt{-norename} so
+          debug views keep readable identifiers; module boundaries marked
+          \texttt{keep\_hierarchy} (SoC, domains, core, peripherals) remain
+          visible in \texttt{out/croc\_yosys.v}.
+    \item Practical payoff: OpenROAD timing paths and gate-level waveforms
+          show \texttt{i\_user\_tdc.*\_reg} instead of \texttt{\$auto\$1234}.
+    \item But remember the contract: only \emph{registers and kept modules}
+          are stable anchors -- combinational net names are best-effort.
+  \end{itemize}
+\end{frame}
+
+% =========================================================================
+\section{Judging a Netlist}
+% =========================================================================
+
+\begin{frame}{Reading area and cell count}
+  \begin{itemize}
+    \item \texttt{stat} gives the cell histogram, per-module if hierarchy is
+          kept: which module is big, which cells dominate.
+    \item Sanity checks that catch real bugs:
+    \begin{itemize}
+      \item \textbf{DFF count} matches your architecture (state bits you
+            can enumerate). Too few $\rightarrow$ something optimized away;
+            too many $\rightarrow$ unintended state or unshared resources.
+      \item \textbf{No generic \texttt{\$}-cells left} -- everything must
+            be an \texttt{sg13g2\_*} or \texttt{RM\_IHPSG13\_*} instance.
+      \item \textbf{Tie cell count} is small and expected.
+    \end{itemize}
+    \item Compare your TDC's area against the rest of the user domain --
+          peripheral-sized peripherals; if the TDC rivals the CPU core,
+          read the histogram before the layout.
+    \item Area now is \emph{cell} area only: utilization, routing, and
+          fillers come later in the backend.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{What synthesis cannot know yet: wires}
+  \begin{itemize}
+    \item ABC's timing view (\texttt{stime}) uses liberty cell delays plus
+          load estimates -- but \textbf{no placement, hence no real wire
+          lengths, hence no wire RC}.
+    \item Post-synthesis ``timing met'' is therefore an \emph{optimistic
+          estimate}: a path of few, large gates can still lose once its
+          nets stretch across the die.
+    \item Logic depth is the robust early metric: levels of logic per
+          10 ns budget at $\sim$tens of ps per gate leaves headroom for
+          wires and clock uncertainty.
+    \item The authoritative numbers appear only after place-and-route:
+          \repofile{croc/openroad/reports/05\_croc.final.rpt} with
+          \texttt{report\_wns}/\texttt{report\_worst\_slack} over real
+          parasitics.\footnote{\tiny Backend flow: The OpenROAD Project,
+          theopenroadproject.org; T.\ Ajayi et al., ``Toward an Open-Source
+          Digital ASIC Flow'', DAC 2019.}
+    \item That step -- floorplan, placement, CTS, routing -- is
+          \textbf{Lecture 6}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Summary: the synthesis mindset}
+  \begin{itemize}
+    \item Synthesis preserves \textbf{zero-delay boundary behavior} --
+          names, structure, and redundancy are consumables. Step outside
+          the contract only explicitly (\texttt{keep},
+          \texttt{keep\_hierarchy}, blackboxes).
+    \item Front end: elaborate freezes parameters; \textbf{complete your
+          combinational assignments} or inherit latches.
+    \item Coarse passes optimize at word level; memories must become
+          \textbf{macros}, never flip-flop farms.
+    \item Mapping: \texttt{dfflibmap} + ABC against the liberty NLDM
+          tables; delay traded against area via drive strengths.
+    \item Judge every run by its reports: \texttt{check} clean,
+          \texttt{stat} plausible, macros present -- then hand
+          \texttt{croc\_yosys.v} to the backend.
+  \end{itemize}
+  \labref{Lab 5}
+\end{frame}
+
+% =========================================================================
+\section{References}
+% =========================================================================
+
+\begin{frame}[allowframebreaks]{References}
+  \begin{thebibliography}{99}
+    \bibitem{kaeslin} H.\ Kaeslin,
+      \emph{Digital Integrated Circuit Design: From VLSI Architectures to
+      CMOS Fabrication}, Cambridge University Press.
+    \bibitem{weste} N.\ Weste and D.\ Harris,
+      \emph{CMOS VLSI Design: A Circuits and Systems Perspective}, Pearson.
+    \bibitem{yosys} C.\ Wolf, Yosys Open SYnthesis Suite,
+      \texttt{yosyshq.net}.
+    \bibitem{slang} M.\ Poviser, yosys-slang: SystemVerilog frontend for
+      Yosys, \texttt{github.com/povik/yosys-slang}.
+    \bibitem{abc} R.\ Brayton and A.\ Mishchenko, ``ABC: An Academic
+      Industrial-Strength Verification Tool'', Proc.\ CAV 2010.
+    \bibitem{lms} W.\ Yang, L.\ Wang, and A.\ Mishchenko, ``Lazy Man's
+      Logic Synthesis'', Proc.\ ICCAD 2012.
+    \bibitem{croc} P.\ Scheffler et al., ``Croc: An End-to-End Open-Source
+      Extensible RISC-V MCU Platform to Democratize Silicon'',
+      arXiv:2502.05090; \texttt{github.com/pulp-platform/croc}.
+    \bibitem{ihppdk} IHP Microelectronics, SG13G2 Open Source PDK,
+      \texttt{github.com/IHP-GmbH/IHP-Open-PDK}.
+    \bibitem{openroad} T.\ Ajayi et al., ``Toward an Open-Source Digital
+      ASIC Flow'', Proc.\ DAC 2019; The OpenROAD Project,
+      \texttt{theopenroadproject.org}.
+    \bibitem{osic} H.\ Pretl et al., IIC-OSIC-TOOLS,
+      \texttt{github.com/iic-jku/IIC-OSIC-TOOLS}.
+    \bibitem{ethwiki} ETH Zurich IIS, VLSI course wiki (CC BY),
+      \texttt{vlsi.ethz.ch}.
+    \bibitem{repo} Course repository: lab sheets under
+      \repofile{labs/}, TDC specification
+      \repofile{docs/design/tdc-spec.md}, flow scripts under
+      \repofile{croc/yosys/}.
+  \end{thebibliography}
+\end{frame}
+
+\end{document}

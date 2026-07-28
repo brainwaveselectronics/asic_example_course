@@ -1,0 +1,600 @@
+\documentclass[aspectratio=169]{beamer}
+\input{common/preamble.tex}
+
+\title{From Idea to Silicon: What Is an ASIC?}
+\subtitle{Lecture 1}
+\date{OST ASIC Course --- 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% =====================================================================
+\section{Why Custom Silicon?}
+% =====================================================================
+
+\begin{frame}{What is an ASIC?}
+  \begin{itemize}
+    \item \textbf{A}pplication-\textbf{S}pecific \textbf{I}ntegrated
+          \textbf{C}ircuit: a chip manufactured for \emph{one} product,
+          not for a catalog.
+    \item A CPU or microcontroller \emph{runs} your function as software;
+          an ASIC \emph{is} your function, cast into transistors and wires.
+    \item They are everywhere: a smartphone contains dozens
+          (radio, power management, camera pipeline, audio codec, \ldots).
+    \item Instruments too: PET scanners use custom front-end chips because
+          picosecond-scale timing cannot be done in software.
+    \item This course: you extend a small open RISC-V SoC (Croc) with a
+          custom time-to-digital converter and carry it to a manufacturable
+          layout.\footnote{\tiny General ASIC taxonomy: H. Kaeslin,
+          \emph{Digital Integrated Circuit Design}, Cambridge Univ.\ Press.
+          Course design spec: \repofile{docs/design/tdc-spec.md}.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Three ways to ship digital logic}
+  \begin{itemize}
+    \item \textbf{Microcontroller}: a fixed, mass-produced CPU chip;
+          your function is \emph{software}. Cheapest start, slowest execution.
+    \item \textbf{FPGA}: a sea of configurable lookup tables and routing;
+          your function is a \emph{bitstream} loaded at power-up.
+    \item \textbf{ASIC}: your function is the \emph{mask set} itself ---
+          the factory prints your gates.
+    \item It is a spectrum of commitment: software $\rightarrow$ bitstream
+          $\rightarrow$ photomasks. Each step buys performance and efficiency,
+          and costs flexibility.
+    \item Chips are printed with a fixed set of photomasks; changing the
+          design after fabrication means making new masks (``a respin'').
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{MCU vs.\ FPGA vs.\ ASIC}
+  \begin{center}
+    \begin{tabular}{@{}lccc@{}}
+      \toprule
+                                & Microcontroller & FPGA        & ASIC \\
+      \midrule
+      Upfront cost (NRE)        & none            & low         & high \\
+      Unit cost at volume       & low             & high        & lowest \\
+      Energy per operation      & high            & medium      & lowest \\
+      Peak performance          & limited         & high        & highest \\
+      Time to first unit        & days            & weeks       & months \\
+      Fix after shipping        & reflash         & reconfigure & respin masks \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \vspace{0.5em}
+  \begin{itemize}
+    \item Qualitative, for the same function at the same node --- exact ratios
+          depend heavily on the design and the technology.\footnote{\tiny
+          Summary after H. Kaeslin, \emph{Digital Integrated Circuit Design},
+          Cambridge UP, and N. Weste, D. Harris, \emph{CMOS VLSI Design}, Pearson.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The economics: NRE vs.\ unit cost}
+  \begin{itemize}
+    \item Total cost $=$ NRE $+$ $N \times$ unit cost.
+          NRE $=$ \emph{non-recurring engineering}: design effort, EDA tools,
+          verification, and the photomask set.
+    \item Full mask sets range from order of tens of kUSD on mature nodes to
+          millions on leading-edge nodes --- masks alone can dominate small
+          projects.\footnote{\tiny Order-of-magnitude figures; see
+          H. Kaeslin, \emph{Digital Integrated Circuit Design}, Cambridge UP,
+          on ASIC cost structure. Never quote exact prices without a dated source.}
+    \item ASICs win when volume $N$ is large, or when power / size / physics
+          leave no alternative (implants, sensors, ps-timing).
+    \item \textbf{Multi-project wafers (MPW)}: many designs share one mask set
+          and one wafer run --- per-project cost drops by orders of magnitude.
+    \item MPW shuttles are how universities and this course can afford
+          silicon; for current shuttle conditions see
+          \texttt{tinytapeout.com} \emph{with the date you looked}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{When NOT to build an ASIC}
+  \begin{itemize}
+    \item Volume too small to amortize NRE --- and no physical constraint
+          (power, size, speed) that forces custom silicon.
+    \item The specification is still moving: silicon cannot be patched;
+          a logic bug after tapeout costs a respin (months $+$ mask NRE).
+    \item Time-to-market is measured in weeks: fab turnaround alone is months.
+    \item No verification bandwidth: industry teams spend more effort
+          verifying than designing --- so will you in this course.
+    \item An FPGA or MCU already meets the power and performance budget.
+    \item Practical path: prototype on MCU/FPGA, harden into an ASIC once
+          volume and constraints justify it.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{The Abstraction Stack}
+% =====================================================================
+
+\begin{frame}{Taming billions of transistors}
+  \begin{itemize}
+    \item Leading-edge SoCs integrate billions of transistors; nobody
+          reasons about them --- or their polygons --- directly.
+    \item Two classic weapons:\footnote{\tiny H. Kaeslin, \emph{Digital
+          Integrated Circuit Design}, Cambridge UP; N. Weste, D. Harris,
+          \emph{CMOS VLSI Design}, Pearson.}
+    \begin{itemize}
+      \item \textbf{Hierarchy}: divide the system into blocks with clean
+            interfaces (SoC $\rightarrow$ bus $\rightarrow$ peripheral
+            $\rightarrow$ counter).
+      \item \textbf{Abstraction}: describe each block at the highest level
+            that still captures what matters.
+    \end{itemize}
+    \item EDA tools are ``compilers'' between abstraction levels;
+          \emph{verification} checks that adjacent levels agree.
+    \item The whole course is one guided descent down this stack.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The abstraction ladder --- and this course's artifacts}
+  \begin{center}
+  \begin{tikzpicture}[node distance=4mm]
+    \node[stage, minimum width=12em] (sys)  {System / architecture};
+    \node[stage, minimum width=12em, below=of sys]   (rtl)  {Register-transfer level (RTL)};
+    \node[stage, minimum width=12em, below=of rtl]   (gate) {Gate-level netlist};
+    \node[stage, minimum width=12em, below=of gate]  (cell) {Standard cells};
+    \node[stage, minimum width=12em, below=of cell]  (poly) {Polygons (GDS)};
+    \draw[flow] (sys)  -- (rtl)  node[midway, right=1mm, font=\tiny] {you write it (Labs 2--4)};
+    \draw[flow] (rtl)  -- (gate) node[midway, right=1mm, font=\tiny] {Yosys synthesis (Lab 5)};
+    \draw[flow] (gate) -- (cell) node[midway, right=1mm, font=\tiny] {technology mapping};
+    \draw[flow] (cell) -- (poly) node[midway, right=1mm, font=\tiny] {OpenROAD $+$ KLayout (Labs 5--6)};
+    \node[artifact, left=1.6cm of sys]  {tdc-spec.md, C driver};
+    \node[artifact, left=1.6cm of rtl]  {user\_tdc.sv};
+    \node[artifact, left=1.6cm of gate] {out/croc\_yosys.v};
+    \node[artifact, left=1.6cm of cell] {sg13g2\_stdcell};
+    \node[artifact, left=1.6cm of poly] {croc\_chip GDS};
+  \end{tikzpicture}
+  \end{center}
+\end{frame}
+
+\begin{frame}[fragile]{Same hardware, three views}
+  RTL --- what you write (intent):
+\begin{lstlisting}[language=Verilog]
+assign y = sel ? a : b;
+\end{lstlisting}
+  Gate level --- what Yosys writes (structure, real library cells):
+\begin{lstlisting}[language=Verilog]
+sg13g2_mux2_1 u_mux (.A0(b), .A1(a), .S(sel), .X(y));
+\end{lstlisting}
+  \begin{itemize}
+    \item Layout --- what the fab receives: the same mux as drawn polygons
+          on a stack of mask layers (diffusion, poly, contacts, metals).
+    \item Each view is \emph{equivalent} but answers different questions:
+          behavior, timing/area, manufacturability.\footnote{\tiny Cell
+          \texttt{sg13g2\_mux2\_1} with function
+          \texttt{(!S*A0)+(S*A1)} verified in
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/}
+          \repofile{sg13g2\_stdcell/lib/sg13g2\_stdcell\_typ\_1p50V\_25C.lib}.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Verification lives at every level}
+  \begin{center}
+    \begin{tabular}{@{}lll@{}}
+      \toprule
+      Level    & Question                              & In this course \\
+      \midrule
+      System   & does HW $+$ SW do the job?            & C tests on the simulated SoC \\
+      RTL      & does the RTL match the spec?          & Verilator testbenches, waveforms \\
+      Netlist  & gates $\equiv$ RTL? timing met?       & Yosys checks, OpenSTA reports \\
+      Layout   & polygons $\equiv$ netlist? printable? & DRC checks in the backend flow \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \vspace{0.5em}
+  \begin{itemize}
+    \item The earlier a bug is caught, the cheaper it is --- a spec bug found
+          in layout costs weeks; found in silicon, a respin.
+    \item You will exercise every row of this table. \labref{Labs 2--6}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Standard cells: the contract between logic and silicon}
+  \begin{itemize}
+    \item A \textbf{standard-cell library}: pre-designed, pre-characterized
+          gates of fixed height, placed in rows and wired by the router.
+    \item Our library: \texttt{sg13g2\_stdcell} from the open IHP SG13G2
+          130\,nm BiCMOS PDK.\footnote{\tiny
+          github.com/IHP-GmbH/IHP-Open-PDK; library shipped in the
+          \repofile{croc} submodule.}
+    \item A \emph{liberty} file gives timing and power: 7x7 NLDM lookup
+          tables over input slew (\texttt{index\_1}) and output load
+          (\texttt{index\_2}).
+    \item Measured min-slew / min-load rise delays (typical corner, 1.5\,V,
+          25\,C): \texttt{inv\_1} $\approx$ 15\,ps, \texttt{buf\_1} $\approx$
+          36\,ps, \texttt{dlygate4sd1\_1} $\approx$ 80\,ps,
+          \texttt{dlygate4sd3\_1} $\approx$ 257\,ps.\footnote{\tiny
+          \repofile{croc/ihp13/pdk/ihp-sg13g2/libs.ref/}
+          \repofile{sg13g2\_stdcell/lib/sg13g2\_stdcell\_typ\_1p50V\_25C.lib};
+          a D-flip-flop \texttt{sg13g2\_dfrbp\_1} occupies about 52.6 library
+          area units (um$^2$).}
+    \item Those delay gates become a time ruler in the optional fine-time
+          lab. \labref{Lab 7}
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Anatomy of a Finished Chip}
+% =====================================================================
+
+\begin{frame}{Die vs.\ package}
+  \begin{itemize}
+    \item The \textbf{die}: a few mm$^2$ of silicon sawn from a wafer ---
+          this is what your GDS describes.
+    \item \textbf{Pads}: metal openings on the top layer; bond wires (or
+          bumps) connect them to the package leads.
+    \item The \textbf{package} protects the die, spreads its pins to a
+          solderable pitch, and removes heat.
+    \item Die area is money: wafer cost is roughly fixed, so smaller dies
+          mean more chips per wafer.
+    \item In our backend flow the top module is \texttt{croc\_chip} ---
+          the SoC core \emph{plus} its pad frame.\footnote{\tiny Backend top
+          module in \repofile{croc/openroad}; see also
+          github.com/pulp-platform/croc.}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Floorplan of a small SoC (sketch)}
+  \begin{center}
+  \begin{tikzpicture}[scale=0.95, font=\tiny]
+    % seal ring
+    \draw[very thick, gray!70] (-0.15,-0.15) rectangle (9.15,4.65);
+    \node[gray!70, anchor=south west] at (-0.15,4.68) {seal ring};
+    % pad ring band
+    \draw (0,0) rectangle (9,4.5);
+    \draw (0.7,0.7) rectangle (8.3,3.8);
+    \foreach \x in {1.0,1.7,2.4,3.1,3.8,4.5,5.2,5.9,6.6,7.3} {
+      \draw[fill=gray!20] (\x,4.0) rectangle +(0.45,0.42);
+      \draw[fill=gray!20] (\x,0.08) rectangle +(0.45,0.42);
+    }
+    \node[anchor=west] at (0.02,0.72) {pad ring (I/O drivers $+$ ESD)};
+    % power ring
+    \draw[orange!80!black, thick] (0.85,0.85) rectangle (8.15,3.65);
+    \node[orange!80!black, anchor=west] at (0.9,3.5) {power ring};
+    % core with std cell rows
+    \draw[fill=blue!5] (1.0,1.0) rectangle (8.0,3.4);
+    \foreach \y in {1.25,1.55,1.85,2.15,2.45,2.75,3.05} {
+      \draw[gray!50] (1.1,\y) -- (5.7,\y);
+    }
+    \node at (3.4,3.2) {standard-cell rows (core logic)};
+    % SRAM macros
+    \draw[fill=orange!20] (6.0,1.15) rectangle (7.85,2.1) node[midway] {SRAM bank 0};
+    \draw[fill=orange!20] (6.0,2.35) rectangle (7.85,3.3) node[midway] {SRAM bank 1};
+  \end{tikzpicture}
+  \end{center}
+  \vspace{0.2em}
+  Croc's layout has exactly these ingredients; you will inspect them in
+  KLayout. \labref{Lab 5}
+\end{frame}
+
+\begin{frame}{Why each part exists}
+  \begin{itemize}
+    \item \textbf{Pad cells}: level-shift core signals to I/O voltage and
+          absorb electrostatic discharge (ESD) --- never connect core logic
+          straight to a pin.
+    \item \textbf{Power rings and grid}: distribute VDD/VSS with low
+          resistance so far-away gates do not starve (IR drop).
+    \item \textbf{SRAM macros}: compiled memory blocks --- far denser than
+          flip-flops; Yosys reports them as distinct instances.\footnote{\tiny
+          SRAM macro instances listed in \repofile{croc/yosys/reports/croc\_instances.rpt}.}
+    \item \textbf{Seal ring}: a metal/via wall around the die edge against
+          moisture ingress and dicing cracks.
+    \item \textbf{Fill}: dummy metal and active shapes added for uniform
+          density --- required by manufacturing rules.
+    \item Our finishing flow adds the last three explicitly:
+          \texttt{run\_finishing.sh --gds / --seal / --fill-metal /
+          --fill-activ}. \labref{Lab 6}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Our vehicle: the Croc SoC}
+  \begin{itemize}
+    \item Educational RISC-V SoC by ETH Zurich / University of Bologna
+          (PULP platform), designed to be small enough to understand
+          completely.\footnote{\tiny github.com/pulp-platform/croc; Croc
+          platform paper, arXiv:2502.05090.}
+    \item \textbf{Core}: CVE2, a minimal fork of the Ibex RISC-V core;
+          \textbf{bus}: OBI v1.6.0.\footnote{\tiny OBI specification:
+          github.com/openhwgroup/obi.}
+    \item \textbf{Memory}: 4\,KiB SRAM in 2 banks at \texttt{0x1000\_0000};
+          boot is JTAG-only (no flash, no ROM boot).
+    \item \textbf{Peripherals}: UART, GPIO, timer, CLINT.
+    \item \textbf{User domain} at \texttt{0x2000\_0000}: reserved address
+          space where \emph{your} TDC will live; user interrupts arrive as
+          RISC-V fast interrupts 20--23. \labref{Lab 3}
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{The Life of a Chip Project}
+% =====================================================================
+
+\begin{frame}{Eight phases, two loops}
+  \begin{center}
+  \begin{tikzpicture}[node distance=5mm and 4mm]
+    \node[stage] (spec)   {Specification};
+    \node[stage, right=of spec]   (rtl)    {RTL design};
+    \node[stage, right=of rtl]    (verif)  {Verification};
+    \node[stage, right=of verif]  (synth)  {Synthesis};
+    \node[stage, below=of synth]  (pnr)    {Place \& route};
+    \node[stage, left=of pnr]     (signoff){Signoff};
+    \node[stage, left=of signoff] (fab)    {Fabrication};
+    \node[stage, left=of fab]     (bring)  {Bring-up};
+    \draw[flow] (spec) -- (rtl);
+    \draw[flow] (rtl) -- (verif);
+    \draw[flow] (verif) -- (synth);
+    \draw[flow] (synth) -- (pnr);
+    \draw[flow] (pnr) -- (signoff);
+    \draw[flow] (signoff) -- (fab);
+    \draw[flow] (fab) -- (bring);
+    \draw[flow, dashed] (verif.north) to[bend right=25] node[above, font=\tiny] {bugs} (rtl.north);
+    \draw[flow, dashed] (signoff.south) to[bend left=20] node[below, font=\tiny] {timing/DRC fails: iterate} (bring.south east);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item The dashed loops dominate real projects: verify $\rightarrow$ fix
+          $\rightarrow$ verify, and close timing before ``tapeout''
+          (sending the GDS to the fab).
+    \item After fabrication there is no loop --- only bring-up, debug,
+          and (if needed) a respin.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Front end: spec, RTL, verification}
+  \begin{itemize}
+    \item \textbf{Spec first}: registers, behavior, interrupts written down
+          before RTL; our canonical spec is
+          \repofile{docs/design/tdc-spec.md} --- when a lab sheet disagrees,
+          the spec wins.
+    \item \textbf{RTL} in SystemVerilog: synthesizable subset only; clock
+          domain crossings handled explicitly.
+    \item \textbf{Verification} with Verilator: compiled C++ simulation of
+          the whole SoC, built with \texttt{--timing}.
+    \item The simulated system clock is 20\,MHz
+          (\texttt{TB\_FREQUENCY}).\footnote{\tiny
+          \repofile{croc/sw/config.h}; simulation flow
+          \repofile{croc/verilator/run\_verilator.sh}.}
+    \item Software is part of verification: your C driver and interrupt
+          handler run on the simulated core. \labref{Labs 1--4}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Back end: synthesis, place \& route, signoff}
+  \begin{itemize}
+    \item \textbf{Yosys synthesis}: RTL $\rightarrow$ SG13G2 gates; netlist
+          \repofile{croc/yosys/out/croc\_yosys.v}, area in
+          \repofile{croc/yosys/reports/croc\_area.rpt}.
+    \item \textbf{OpenROAD}, five stages: 01 floorplan $+$ power,
+          02 placement, 03 clock-tree synthesis, 04 routing, 05 finishing.
+    \item \textbf{Constraint}: 100\,MHz system clock
+          (\texttt{TCK\_SYS} $=$ 10.0\,ns); three clocks
+          (\texttt{clk\_sys}, \texttt{clk\_jtg}, \texttt{clk\_rtc})
+          declared asynchronous.\footnote{\tiny
+          \repofile{croc/openroad/src/constraints.sdc}.}
+    \item \textbf{Signoff reading}: timing (\texttt{report\_wns/tns}, worst
+          slack, slew/cap/fanout) in
+          \repofile{reports/05\_croc.final.rpt}; routing DRC in
+          \repofile{reports/04\_croc\_route\_drc.rpt}.
+    \item Note the two frequencies: simulate at 20\,MHz, sign off at
+          100\,MHz --- constraints, not testbenches, define speed.
+          \labref{Labs 5--6}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Fabrication and bring-up}
+  \begin{itemize}
+    \item Tapeout $=$ the final GDS goes to the foundry; for us the path is
+          a \textbf{Tiny Tapeout} MPW shuttle on IHP
+          SG13G2.\footnote{\tiny tinytapeout.com --- shuttle schedules and
+          conditions change; always check the site and note the date.}
+    \item Tiny Tapeout gives each design a fixed tile interface:
+          \texttt{clk}, \texttt{rst\_n}, \texttt{ui\_in[7:0]},
+          \texttt{uo\_out[7:0]}, \texttt{uio[7:0]}.
+    \item Fabrication takes months; you get packaged parts on a carrier
+          board.
+    \item \textbf{Bring-up}: power on, load code over JTAG, blink a GPIO,
+          print over UART --- then characterize your TDC on real silicon.
+    \item Plan bring-up \emph{before} tapeout: every debug hook must already
+          be in the design.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Project phases $\rightarrow$ course labs}
+  \begin{center}
+    \begin{tabular}{@{}lll@{}}
+      \toprule
+      Phase                     & Lab & What you do \\
+      \midrule
+      Tooling \& environment    & \labref{Lab 1} & container, build Croc, run helloworld \\
+      RTL building blocks       & \labref{Lab 2} & counter \& synchronizer, testbenches \\
+      Integration (spec, bus)   & \labref{Lab 3} & memory-mapped \texttt{user\_tdc} on OBI \\
+      Features, SW verification & \labref{Lab 4} & coincidence unit, IRQs, C driver \\
+      Synthesis \& PnR          & \labref{Lab 5} & Yosys $+$ OpenROAD, read reports \\
+      Signoff \& tapeout prep   & \labref{Lab 6} & final GDS, seal ring, fill, checks \\
+      Fine time (optional)      & \labref{Lab 7} & standard-cell tapped delay line \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \vspace{0.4em}
+  Same arc as an industrial project --- compressed, but nothing skipped.
+\end{frame}
+
+\begin{frame}[fragile]{The toolchain you will drive}
+  \begin{center}
+  \begin{tikzpicture}[node distance=9mm]
+    \node[stage] (ver) {Verilator\\simulate};
+    \node[stage, right=of ver] (yos) {Yosys\\synthesize};
+    \node[stage, right=of yos] (orx) {OpenROAD\\place \& route};
+    \node[stage, right=of orx] (kla) {KLayout\\finish GDS};
+    \draw[flow] (ver) -- (yos);
+    \draw[flow] (yos) -- (orx);
+    \draw[flow] (orx) -- (kla);
+  \end{tikzpicture}
+  \end{center}
+\begin{lstlisting}[language=bash]
+verilator/run_verilator.sh --build --run   # full-SoC simulation
+yosys/run_synthesis.sh --synth             # RTL -> SG13G2 netlist
+openroad/run_backend.sh --all              # stages 01..05
+klayout/run_finishing.sh --gds             # final layout
+\end{lstlisting}
+  All open source, all scripted, all inside one pinned
+  container.\footnote{\tiny verilator.org; yosyshq.net; theopenroadproject.org;
+  klayout.de; scripts in the \repofile{croc} submodule.} \labref{Lab 1}
+\end{frame}
+
+% =====================================================================
+\section{The Open-Silicon Moment}
+% =====================================================================
+
+\begin{frame}{Why education was locked out for decades}
+  \begin{itemize}
+    \item \textbf{PDKs under NDA}: the process design kit --- design rules,
+          cell libraries, device models --- was foundry-confidential;
+          students could not even legally look at it.
+    \item \textbf{Commercial EDA licensing}: costly and restrictive, so
+          results were hard to publish or reproduce.
+    \item \textbf{Mask cost}: fabrication budgets out of reach for most
+          courses outside a few well-funded chairs.
+    \item Consequence: most curricula stopped at FPGA or paper designs;
+          ``real'' tapeout experience was rare and closed.
+    \item Reproducibility suffered too: you could read a paper but never
+          rerun its flow.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{What changed}
+  \begin{itemize}
+    \item \textbf{Open EDA matured}: Yosys synthesis (C. Wolf),
+          Verilator, OpenROAD's automated RTL-to-GDS flow, KLayout
+          (M. Koefferlein).\footnote{\tiny yosyshq.net; verilator.org;
+          T. Ajayi et al., ``Toward an Open-Source Digital ASIC Flow'',
+          Proc.\ DAC 2019; klayout.de; SystemVerilog frontend:
+          github.com/povik/yosys-slang.}
+    \item \textbf{Open PDKs appeared}: SkyWater 130\,nm (2020), and IHP's
+          SG13G2 130\,nm BiCMOS --- our process --- with sources on
+          GitHub.\footnote{\tiny github.com/IHP-GmbH/IHP-Open-PDK.}
+    \item \textbf{Containers made it reproducible}: IIC-OSIC-TOOLS
+          (H. Pretl, JKU) packages the entire flow; we pin
+          \texttt{hpretl/iic-osic-tools:2025.12}.\footnote{\tiny
+          github.com/iic-jku/IIC-OSIC-TOOLS.}
+    \item \textbf{Affordable shuttles}: Tiny Tapeout runs MPW shuttles on
+          IHP SG13G2 --- a graded path from GDS to packaged parts.
+    \item Result: a complete, legal, zero-license-cost path from RTL to
+          silicon --- the basis of this course.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Proof it works: ETH Zurich's open-source VLSI course}
+  \begin{itemize}
+    \item ETH ran its VLSI curriculum on the fully open flow with the Croc
+          platform: \textbf{65 students}, \textbf{33 projects},
+          \textbf{30 manufacturable layouts}, and \textbf{5 student designs
+          fabricated}.\footnote{\tiny arXiv:2606.25673 (course report);
+          Croc platform paper arXiv:2502.05090.}
+    \item Croc itself was first taped out in November 2024 (chip
+          \emph{MLEM}) and silicon-verified in early 2026.\footnote{\tiny
+          github.com/pulp-platform/croc; arXiv:2502.05090.}
+    \item Course materials are public under CC BY at
+          \texttt{vlsi.ethz.ch} --- we reuse and adapt with attribution.
+    \item Takeaway: students with one semester of guidance can produce
+          manufacturable layouts on open tools.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The Swiss context: SwissChips}
+  \begin{itemize}
+    \item \textbf{SwissChips}: a SERI-funded initiative by CSEM, EPFL, and
+          ETH Zurich to strengthen chip design capability in
+          Switzerland.\footnote{\tiny swisschips.ethz.ch --- see the site for
+          current scope and calls.}
+    \item Signals that chip design competence is treated as national
+          infrastructure, not a niche.
+    \item Open flows lower the entry barrier for universities of applied
+          sciences --- exactly OST's position.
+    \item Your skills from this course transfer directly: the concepts
+          (and increasingly the tools) are the same ones used in research
+          tapeouts.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{This course: Croc $+$ a PET-flavored TDC}
+  \begin{itemize}
+    \item \textbf{Application pull}: PET scanners detect pairs of 511\,keV
+          annihilation photons; coincidence timing decides which pairs
+          belong together --- the measuring block is a TDC.
+    \item You build a coarse counter-based TDC with a coincidence unit and
+          interrupt reporting, per \repofile{docs/design/tdc-spec.md}.
+    \item You integrate it at \texttt{0x2000\_0000} on Croc's OBI bus,
+          drive it from C, and take the full SoC to a finished GDS.
+    \item Optional stretch: a standard-cell tapped delay line for fine time
+          resolution. \labref{Lab 7}
+    \item The result is tapeout-ready in shape: the path to real silicon is
+          a Tiny Tapeout IHP shuttle.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Logistics and References}
+% =====================================================================
+
+\begin{frame}{Course logistics}
+  \begin{itemize}
+    \item \textbf{Repository}: \repofile{labs/} (6 core labs $+$ optional
+          Lab 7), \repofile{docs/design/tdc-spec.md} (canonical spec),
+          \repofile{croc/} (SoC, flow scripts, and the SG13G2 PDK as a
+          submodule), \repofile{lectures/}.
+    \item \textbf{Environment}: everything runs in Docker image
+          \texttt{hpretl/iic-osic-tools:2025.12} --- pinned, so results are
+          reproducible on any machine.
+    \item \textbf{Rule}: when a lab sheet and the TDC spec disagree, the
+          spec wins --- and report the discrepancy.
+    \item \textbf{Start now}: install Docker, clone the repo with
+          submodules, and bring up the container. \labref{Lab 1}
+    \item Next lecture: RTL design and simulation --- what makes
+          SystemVerilog \emph{synthesizable}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[allowframebreaks]{References}
+  \small
+  \begin{thebibliography}{99}
+    \bibitem{kaeslin} H. Kaeslin, \emph{Digital Integrated Circuit Design:
+      From VLSI Architectures to CMOS Fabrication}, Cambridge University Press.
+    \bibitem{weste} N. Weste and D. Harris, \emph{CMOS VLSI Design: A
+      Circuits and Systems Perspective}, Pearson.
+    \bibitem{crocpaper} Croc SoC platform paper, arXiv:2502.05090.
+    \bibitem{ethcourse} ETH Zurich open-source VLSI course report
+      (65 students, 33 projects, 30 manufacturable, 5 fabricated),
+      arXiv:2606.25673.
+    \bibitem{ethwiki} ETH Zurich VLSI course wiki (CC BY),
+      \texttt{vlsi.ethz.ch}.
+    \bibitem{croc} Croc educational SoC, PULP platform,
+      \texttt{github.com/pulp-platform/croc}.
+    \bibitem{obi} OpenHW Group, Open Bus Interface (OBI) specification,
+      \texttt{github.com/openhwgroup/obi}.
+    \bibitem{ihp} IHP Open PDK (SG13G2 130 nm BiCMOS),
+      \texttt{github.com/IHP-GmbH/IHP-Open-PDK}.
+    \bibitem{osic} H. Pretl et al., IIC-OSIC-TOOLS (JKU Linz),
+      \texttt{github.com/iic-jku/IIC-OSIC-TOOLS}.
+    \bibitem{yosys} C. Wolf, Yosys Open SYnthesis Suite,
+      \texttt{yosyshq.net}.
+    \bibitem{slang} yosys-slang: SystemVerilog frontend for Yosys,
+      \texttt{github.com/povik/yosys-slang}.
+    \bibitem{verilator} Verilator, \texttt{verilator.org}.
+    \bibitem{openroad} T. Ajayi et al., ``Toward an Open-Source Digital
+      ASIC Flow'', Proc.\ DAC 2019; \texttt{theopenroadproject.org}.
+    \bibitem{klayout} M. Koefferlein, KLayout, \texttt{klayout.de}.
+    \bibitem{tt} Tiny Tapeout, \texttt{tinytapeout.com} (check with date).
+    \bibitem{swisschips} SwissChips initiative,
+      \texttt{swisschips.ethz.ch}.
+  \end{thebibliography}
+\end{frame}
+
+\end{document}

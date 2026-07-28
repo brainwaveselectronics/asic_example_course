@@ -6,3 +6,10 @@ build/
 work/
 obj_dir/
 __pycache__/
+# LaTeX build intermediates (lectures/)
+*.aux
+*.nav
+*.snm
+*.toc
+*.vrb
+*.out

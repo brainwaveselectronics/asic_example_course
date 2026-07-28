@@ -192,3 +192,6 @@ GHCR. And pin the tag: 2025.12 is the only version croc supports — never
 
 - [Course notes](../../docs/instructor/course-notes.md) — pedagogy, SwissChips framing, licensing, costs, assessment.
 - [TDC spec](../../docs/design/tdc-spec.md) — canonical register map and lab numbering.
+- [Lecture series](../../lectures/README.md) — eight Beamer decks to teach from;
+  the README suggests how to interleave them with the labs. Working through a
+  deck the evening before its lab slot doubles as your own study path.
