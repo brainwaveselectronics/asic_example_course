@@ -54,3 +54,49 @@ All other offsets in the 4 KB window read as zero and ignore writes.
 4. **Lab 4 — Coincidence & interrupts:** window logic, IRQ wiring, software test with stimulus generation.
 5. **Lab 5 — Synthesis & place-and-route:** Yosys + OpenROAD on IHP SG13G2; read timing/area reports.
 6. **Lab 6 — Signoff & tapeout prep:** KLayout GDS finishing, DRC, Tiny Tapeout (IHP shuttle) submission path.
+7. **Lab 7 (optional, advanced) — Fine time: tapped delay line:** sub-cycle interpolation per the v0.2 extension below.
+
+## Extension (DRAFT v0.2): tapped-delay-line fine timestamp — Lab 7 only
+
+**Status:** Draft. Everything in this section is **optional**; it exists for
+[Lab 7](../../labs/lab7-fine-tdl.md). With `FINE_CTRL.FINE_EN = 0` (the reset
+value) the peripheral behaves exactly per v0.1 above — the base course (Labs
+1–6) is unaffected.
+
+A tapped delay line (chain of `NumTaps` identical delay cells, every tap
+sampled by the system clock) interpolates the event time *within* one clock
+cycle on **channels 0 and 1 only**. The raw tap sample is encoded to a bin
+index `fine`; the physical event time is approximately
+`t ≈ coarse × T_clk − fine × τ_tap`, where `τ_tap` comes from calibration
+(software), not from hardware.
+
+### Additional registers (extend the v0.1 map; offsets 0x24–0x2C)
+
+| Offset | Name          | Access | Description |
+|--------|---------------|--------|-------------|
+| 0x24   | FINE_CTRL     | RW     | bit0 FINE_EN (enables fine mode and the v0.2 FIFO format), bit1 RAW_CH (selects which channel's raw sample FINE_RAW_DATA exposes) |
+| 0x28   | FINE_RAW_IDX  | RW     | bits[3:0] 32-bit word index into the most recent raw tap sample |
+| 0x2C   | FINE_RAW_DATA | RO     | Selected 32-bit word of the last raw (thermometer) tap sample of the RAW_CH channel; for chain characterization and calibration |
+
+### FIFO word format when FINE_EN = 1
+
+| Bits   | Field  | Meaning |
+|--------|--------|---------|
+| [31:28] | ch     | channel id (as v0.1) |
+| [27:20] | fine   | raw bin index, 0…NumTaps; **0xFF = no fine value** (channels 2/3, or an unrecoverable sampling bubble) |
+| [19:0]  | coarse | low 20 bits of the coarse counter (wraps every 2^20 cycles ≈ 10.5 ms at 100 MHz) |
+
+With `FINE_EN = 0` the v0.1 format `{ch[3:0], timestamp[27:0]}` is unchanged.
+
+### Behavior notes (v0.2)
+
+- `fine` is a **raw, uncalibrated** bin index. Bin widths are unequal by
+  construction (placement, routing, PVT); mapping bins to picoseconds is a
+  software calibration step (code-density method), not a hardware feature.
+- The sampled tap word must be treated as metastability-suspect **every
+  conversion** (one flip-flop always catches the edge mid-flight):
+  double-register before encoding, and the encoder must tolerate bubbles.
+- The coincidence unit is unchanged: it compares **coarse timestamps only**
+  (`WINDOW` remains in clock cycles). Fine time is for offline analysis.
+- Reads of 0x24–0x2C with the extension not implemented follow the v0.1 rule
+  (read zero, ignore writes).

@@ -37,8 +37,12 @@ The labs mirror the phases of an industrial ASIC project. Nothing here is
 | 4 | [Coincidence & interrupts](lab4-coincidence-irq.md) | Coincidence window logic, IRQ wiring, interrupt-driven software test | Feature completion + system-level verification | 6–10 |
 | 5 | [Synthesis & place-and-route](lab5-synthesis-pnr.md) | Yosys + OpenROAD on IHP SG13G2, read timing/area reports | RTL-to-GDS implementation + static timing analysis | 4–6 |
 | 6 | [Signoff & tapeout prep](lab6-signoff-tapeout.md) | KLayout GDS finishing, seal ring, fill, DRC, Tiny Tapeout submission plan | Physical signoff + manufacturing handoff | 4–6 |
+| 7 *(optional)* | [Fine time: tapped delay line](lab7-fine-tdl.md) | Sub-cycle interpolation in standard cells (~350 ps starter, ~50 ps open-ended), STA characterization, calibration procedure | Mixed-signal block design in a digital flow | 10–15 |
 
-Total: roughly **30–45 hours**, sized for a semester lab track.
+Total: roughly **30–45 hours** for the core series (Labs 1–6), sized for a
+semester lab track. The optional Lab 7 adds an advanced-track project
+(spec'd as a draft extension in the [TDC spec](../docs/design/tdc-spec.md))
+for students who finish early — or a seed for follow-up project work.
 
 ## Prerequisites chain
 
@@ -52,6 +56,7 @@ Lab 1 (working container + simulated helloworld)
               └─> Lab 4 (coincidence + IRQ, interrupt test passes)
                     └─> Lab 5 (netlist + routed layout, timing met)
                           └─> Lab 6 (finished GDS + tapeout plan)
+                                └─> Lab 7 (optional: fine-time delay line)
 ```
 
 Knowledge you should bring: digital design basics (flip-flops, FSMs, timing),

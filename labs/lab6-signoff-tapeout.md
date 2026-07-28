@@ -1,7 +1,8 @@
 # Lab 6 — Signoff & Tapeout Prep
 
 Part of the [TDC lab series](README.md). Previous:
-[Lab 5](lab5-synthesis-pnr.md). This is the last lab.
+[Lab 5](lab5-synthesis-pnr.md). This is the last core lab; if you are hungry
+for more, the optional [Lab 7 — fine time](lab7-fine-tdl.md) awaits.
 
 ## Goal
 

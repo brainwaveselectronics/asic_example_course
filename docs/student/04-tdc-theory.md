@@ -479,11 +479,12 @@ Ordered roughly by effort; agree on scope with the instructor first.
 6. **Multi-phase thought experiment (paper only).** Assume a 4-phase clock
    existed. Sketch the sampling registers and the fine-code encoder, and
    identify precisely which piece the digital flow cannot give you.
-7. **Delay-line study (paper + layout reading).** After
-   [Lab 5](../../labs/lab5-synthesis-pnr.md), find the actual buffer-cell delays in
-   the timing reports and estimate what LSB a 64-tap TDL would have in this
-   process — then list the three reasons from §3 it would not survive the flow
-   unprotected.
+7. **Delay-line study — now a real build.** Find the actual buffer-cell
+   delays in the PDK's liberty file and the timing reports, estimate what LSB
+   a TDL would have in this process, and list the reasons from §3 it would
+   not survive the flow unprotected. Then go do it for real: this study
+   became the optional [Lab 7](../../labs/lab7-fine-tdl.md), with a register-map
+   extension drafted in the [spec](../../docs/design/tdc-spec.md) (v0.2).
 
 ---
 
