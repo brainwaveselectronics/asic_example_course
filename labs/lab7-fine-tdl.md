@@ -74,20 +74,25 @@ software job, per the spec.
 - Parameter `NumTaps` (default 30). The chain input is `event_i`; tap *k* is
   the output of the *k*-th delay cell; every tap feeds one sampling
   flip-flop.
-- **Two implementations in one module, split with `` `ifdef VERILATOR ``:**
-  - *Behavioral* (simulation): a generate chain of `#(TapDelay)` assignments.
-    The full-SoC Verilator build already runs with `--timing`, so this
-    compiles and works in croc simulation. Make `TapDelay` a parameter: the
-    testbench clock is 20 MHz (50 ns period), so scale τ up (e.g. 1.6 ns for
-    30 taps) or your codes will only ever exercise the bottom fifth of the
-    chain.
-  - *Structural* (synthesis): a generate loop directly instantiating the
-    chosen `sg13g2_*` cell, each instance marked `(* keep *)` (and the
-    sampling flip-flops' inputs taken from the cell outputs). Without `keep`,
-    synthesis is *entitled* to destroy this: in zero-delay semantics every
-    tap is the same signal, so the optimizer bypasses the buffers and merges
-    all your sampling flip-flops into one. That is not a tool bug; it is the
-    semantics gap this lab is about.
+- **Two implementations in one module, split with `` `ifdef SYNTHESIS ``.**
+  Not `` `ifdef VERILATOR `` — a genuine trap: croc's *generated yosys file
+  list* defines `+define+VERILATOR=1` as well (check `yosys/src/croc.flist`
+  yourself), so a `VERILATOR` split selects your behavioral branch *in
+  synthesis* and dies on the timing controls. Only the yosys flist defines
+  `SYNTHESIS`.
+  - *Structural* (`SYNTHESIS` defined): a generate loop directly
+    instantiating the chosen `sg13g2_*` cell, each instance marked
+    `(* keep *)` (and the sampling flip-flops' inputs taken from the cell
+    outputs). Without `keep`, synthesis is *entitled* to destroy this: in
+    zero-delay semantics every tap is the same signal, so the optimizer
+    bypasses the buffers and merges all your sampling flip-flops into one.
+    That is not a tool bug; it is the semantics gap this lab is about.
+  - *Behavioral* (else-branch): a generate chain of `#(TapDelay)` transport
+    delays. The full-SoC Verilator build already runs with `--timing`, so
+    this compiles and works in croc simulation. Make `TapDelay` a parameter:
+    the testbench clock is 20 MHz (50 ns period), so scale τ up (e.g. 1.6 ns
+    for 30 taps) or your codes will only ever exercise the bottom fifth of
+    the chain.
 - **Metastability handling is mandatory:** one sampling flip-flop catches the
   edge mid-flight on *every* conversion. Double-register the sampled word
   before encoding.

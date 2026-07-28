@@ -251,7 +251,7 @@ only on success). Test sequence:
 
 ```sh
 cd /fosic/designs/croc/sw && make all
-cd ../verilator && ./run_verilator.sh --build --run ../sw/bin/test_tdc.hex
+cd ../verilator && ./run_verilator.sh --build --run ../sw/bin/test/test_tdc.hex
 ```
 
 Debug loop: add `printf`s (they are expensive in code size — remove before
@@ -308,7 +308,7 @@ OBI handshake and your FIFO in the waveform.
   `printf("%x %x", *reg32(...,0x10), *reg32(...,0x10))` reads — and pops —
   twice. Read into a local variable once.
 - **Program too big.** 4 KiB SRAM holds code, data, *and* stack. If the sim
-  fails in strange ways after adding printfs, check `bin/test_tdc.dump` size.
+  fails in strange ways after adding printfs, check `bin/test/test_tdc.dump` size.
 - **Testing only word-aligned full-word writes** and ignoring `a.be`. Decide
   and document your byte-enable handling; the reference `soc_ctrl_regs.sv`
   masks write data with the byte-enable lanes.

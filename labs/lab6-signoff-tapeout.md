@@ -67,6 +67,19 @@ the DEF's `DIEAREA`.
 
 ### 2. Seal ring and fill
 
+The seal-ring generator runs the PDK's PyCell library, which lives in a
+**nested submodule inside the PDK** that Lab 1's minimal checkout did not
+fetch. Initialize it once (from the host, in `croc/ihp13/pdk`):
+
+```sh
+git submodule update --init \
+  ihp-sg13g2/libs.tech/klayout/python/pycell4klayout-api \
+  ihp-sg13g2/libs.tech/klayout/python/pypreprocessor
+```
+
+(The symptom without it: `ModuleNotFoundError: No module named 'cni'` from
+`sealring.py`, and an empty `gen_seal.log`.) Then:
+
 ```sh
 ./run_finishing.sh --seal          # generate + merge the seal ring
 ./run_finishing.sh --fill-metal    # metal-layer fill

@@ -15,6 +15,34 @@ Canonical references you will keep open the whole time:
 - ETH VLSI wiki: <https://vlsi.ethz.ch> (VLSI 2 lecture notes and tool pages; content CC BY).
 - Hubert Kaeslin, *Top-Down Digital VLSI Design: From Architectures to Gate-Level Circuits and FPGAs*, Morgan Kaufmann, ISBN 978-0-12-800730-3 — the book the ETH course series relies on. It covers the front end (through gate level); for back-end topics you will lean on the ETH wiki lecture notes instead.
 
+## Day 0 — Verilog/SystemVerilog refresher (parallel track)
+
+Design-subset SystemVerilog is what this course needs — not UVM, not the
+verification language. Ordered by payoff per hour:
+
+1. **HDLBits** (<https://hdlbits.01xz.net>) — interactive exercises with
+   instant feedback, from gates to FSMs. The single best refresher; two or
+   three evenings alongside Week 1. Do the *sequential logic* and *FSM*
+   tracks at minimum.
+2. **Cliff Cummings' SNUG papers** (<http://www.sunburst-design.com/papers/>)
+   — the canon. Before Lab 2: *"Nonblocking Assignments in Verilog
+   Synthesis, Coding Styles That Kill!"*; before Labs 2/4: his
+   clock-domain-crossing papers. These map 1:1 onto the course's sync/edge
+   material.
+3. **S. Sutherland, "SystemVerilog for Design", 2nd ed.** (Springer) — what
+   the synthesizable subset *means*: `always_ff`/`always_comb` semantics,
+   packages, interfaces. The book equivalent of the mistakes Lab 2's
+   pitfalls list warns about.
+4. **lowRISC Verilog style guide**
+   (<https://github.com/lowRISC/style-guides>) — the style Ibex/CVE2 and the
+   PULP ecosystem follow; skimming it explains why croc code looks the way
+   it does (suffixes `_i/_o/_q/_d`, `rst_ni`, one module per file).
+5. **chipverify.com SystemVerilog pages** — quick construct-by-construct
+   reference when something in croc's RTL looks unfamiliar.
+6. **IEEE Std 1800-2017** — free via the IEEE GET program; the authority
+   when a tool disagrees with your expectation (reserved words like `dist`
+   and `before` included — see the solutions findings log).
+
 ## Week 1 — Environment, architecture, front end
 
 ### Day 1 — Environment up ([Lab 1](../../labs/lab1-environment.md) as a student)

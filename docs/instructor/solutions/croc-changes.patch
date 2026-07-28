@@ -1,0 +1,116 @@
+diff --git a/Bender.yml b/Bender.yml
+index 89e2ecd..3d91bbd 100644
+--- a/Bender.yml
++++ b/Bender.yml
+@@ -34,6 +34,7 @@ sources:
+   - rtl/clint/clint_reg_pkg.sv
+   - rtl/obi_timer/obi_timer_reg_pkg.sv
+   # add your design files containing anything but modules (packages) here
++  - rtl/user_domain/tdc_pkg.sv
+ 
+     # RTL
+   - target: not(netlist_yosys)
+@@ -50,6 +51,12 @@ sources:
+       - rtl/croc_domain.sv
+       - rtl/user_domain.sv
+       # add your design files with modules here
++      - rtl/user_domain/tdc_counter.sv
++      - rtl/user_domain/tdc_sync_edge.sv
++      - rtl/user_domain/tdc_coinc_check.sv
++      - rtl/user_domain/tdc_fifo.sv
++      - rtl/user_domain/tdc_delay_line.sv
++      - rtl/user_domain/user_tdc.sv
+       # Level 3
+       - rtl/croc_soc.sv
+ 
+diff --git a/rtl/user_domain.sv b/rtl/user_domain.sv
+index 84aace1..a6cb614 100644
+--- a/rtl/user_domain.sv
++++ b/rtl/user_domain.sv
+@@ -4,6 +4,11 @@
+ //
+ // Authors:
+ // - Philippe Sauter <phsauter@iis.ee.ethz.ch>
++//
++// Modified for the OST TDC course (Lab 3): the placeholder error subordinate
++// in the UserDesign slot is replaced by the user_tdc peripheral; its event
++// inputs come from gpio_in_sync_i[7:4] (the simulation VIP loops GPIO
++// outputs 0-3 back to inputs 4-7, so software can generate events).
+ 
+ module user_domain import user_pkg::*; import croc_pkg::*; #(
+   parameter int unsigned GpioCount = 16,
+@@ -24,7 +29,9 @@ module user_domain import user_pkg::*; import croc_pkg::*; #(
+   output logic [NumExternalIrqs-1:0] interrupts_o    // interrupts to core
+ );
+ 
+-  assign interrupts_o = '0;
++  // Lab 4: TDC drives user-domain interrupt 0 (= RISC-V fast interrupt 20);
++  // the remaining three user interrupt lines stay tied low.
++  assign interrupts_o = {3'b000, tdc_irq};
+ 
+ 
+   //////////////////////
+@@ -107,21 +114,26 @@ module user_domain import user_pkg::*; import croc_pkg::*; #(
+ // User Subordinates
+ //-------------------------------------------------------------------------------------------------
+ 
+-  ///////////////////////////////////
+-  // Replace this with your Design //
+-  ///////////////////////////////////
+-  obi_err_sbr #(
+-    .ObiCfg      ( SbrObiCfg     ),
+-    .obi_req_t   ( sbr_obi_req_t ),
+-    .obi_rsp_t   ( sbr_obi_rsp_t ),
+-    .NumMaxTrans ( 1             ),
+-    .RspData     ( 32'hBADCAB1E  )
+-  ) i_your_design_goes_here (
++  //////////////////////////////
++  // user_tdc (course design) //
++  //////////////////////////////
++  // Event inputs: VIP loopback maps GPIO outputs 0-3 onto inputs 4-7; on a
++  // real board these would be truly asynchronous detector signals - user_tdc
++  // synchronizes internally either way.
++  logic [3:0] tdc_events;
++  logic       tdc_irq;
++  assign tdc_events = gpio_in_sync_i[7:4];
++
++  user_tdc #(
++    .obi_req_t ( sbr_obi_req_t ),
++    .obi_rsp_t ( sbr_obi_rsp_t )
++  ) i_user_tdc (
+     .clk_i,
+     .rst_ni,
+-    .testmode_i ( testmode_i          ),
+-    .obi_req_i  ( user_design_obi_req ),
+-    .obi_rsp_o  ( user_design_obi_rsp )
++    .obi_req_i   ( user_design_obi_req ),
++    .obi_rsp_o   ( user_design_obi_rsp ),
++    .tdc_event_i ( tdc_events          ),
++    .irq_o       ( tdc_irq             )
+   );
+ 
+   // Error Subordinate
+diff --git a/rtl/user_pkg.sv b/rtl/user_pkg.sv
+index 8b2dedd..79e18a6 100644
+--- a/rtl/user_pkg.sv
++++ b/rtl/user_pkg.sv
+@@ -4,6 +4,10 @@
+ //
+ // Authors:
+ // - Philippe Sauter <phsauter@iis.ee.ethz.ch>
++//
++// Modified for the OST TDC course (Lab 3): UserDesign address rule narrowed
++// from 256 MB to the TDC's 4 KB window so stray accesses hit the error
++// subordinate instead of aliasing into the peripheral.
+ 
+ `include "obi/typedef.svh"
+ 
+@@ -34,7 +38,7 @@ package user_pkg;
+     '{
+       idx:        UserDesign,
+       start_addr: croc_pkg::UserBaseAddr,
+-      end_addr:   croc_pkg::UserBaseAddr + 32'h1000_0000
++      end_addr:   croc_pkg::UserBaseAddr + 32'h0000_1000  // TDC: one 4 KB window
+     }
+   };
+   // All addresses outside the defined address rules go to the error subordinate

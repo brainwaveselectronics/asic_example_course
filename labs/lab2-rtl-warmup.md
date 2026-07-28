@@ -112,8 +112,13 @@ Inside the container:
 
 ```sh
 cd /fosic/designs/croc/rtl/user_domain
-verilator --lint-only -Wall tdc_counter.sv tdc_sync_edge.sv
+verilator --lint-only -Wall tdc_counter.sv
+verilator --lint-only -Wall tdc_sync_edge.sv
 ```
+
+(One file per invocation: linting two independent modules together makes
+Verilator complain about *multiple top-level modules* — `MULTITOP` — which
+`-Wall` escalates to an error.)
 
 Fix every warning or document (in a comment) why a specific waiver is
 justified. "It's just a warning" is not a justification.
@@ -123,10 +128,13 @@ justified. "It's just a warning" is not a justification.
 Same flags Croc's own flow uses, applied to your standalone bench:
 
 ```sh
-verilator --binary --timing -j 0 --trace-fst --top tb_tdc_units \
-  tdc_counter.sv tdc_sync_edge.sv tb_tdc_units.sv
+verilator --binary --timing --timescale 1ns/1ps -j 0 --trace-fst \
+  --top tb_tdc_units tdc_counter.sv tdc_sync_edge.sv tb_tdc_units.sv
 ./obj_dir/Vtb_tdc_units
 ```
+
+(`--timescale` supplies the default for the RTL modules: if only the bench
+declares a `` `timescale ``, Verilator stops with `TIMESCALEMOD`.)
 
 Verilator emits the simulator as `obj_dir/Vtb_tdc_units`. If you call
 `$dumpfile`/`$dumpvars` in the bench you get an FST waveform to inspect.
@@ -180,3 +188,11 @@ contract — is losing such a pulse a bug? Why or why not?
   testbench needs for misaligned stimulus.
 - **Silent testbenches.** A bench that prints nothing on failure and `PASS`
   unconditionally is worse than no bench. Make failures loud (`$fatal`).
+- **Sampling a flip-flop in the same instant it is clocked.** Testbench code
+  resumed by `@(posedge clk)` reads the *pre-update* register value (the NBA
+  hasn't executed yet) — a classic off-by-one race. Sample a moment after
+  the edge (`@(posedge clk); #1;`), consistently.
+- **Surprising reserved words and pragma comments.** `before` is a reserved
+  SystemVerilog keyword (don't name a variable that), and a comment whose
+  first word is `verilator` is parsed as a Verilator pragma — reword such
+  comments.

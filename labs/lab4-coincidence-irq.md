@@ -81,10 +81,11 @@ The binding contract, on top of Lab 3:
   28-bit values is wrong there. Compute the modular distance:
 
   ```systemverilog
-  // distance on the 2^28 ring; coincidence if dist <= WINDOW
-  logic [27:0] d01 = t0 - t1;   // wraps naturally in 28 bits
-  logic [27:0] d10 = t1 - t0;
-  logic [27:0] dist = (d01 < d10) ? d01 : d10;
+  // distance on the 2^28 ring; coincidence if d_min <= WINDOW
+  // (careful: `dist` is a reserved SystemVerilog keyword - don't use it)
+  logic [27:0] d01   = t0 - t1;   // wraps naturally in 28 bits
+  logic [27:0] d10   = t1 - t0;
+  logic [27:0] d_min = (d01 < d10) ? d01 : d10;
   ```
 
 - **On a coincidence:** increment `COINC_COUNT` and set `IRQ_STATUS.COINC`.
@@ -179,10 +180,14 @@ Phases:
    }
    ```
 
-   Enable `IRQ_EN.COINC`, then `set_interrupt_enable(1, IRQ_TDC)` and
-   `set_global_irq_enable(1)` (from `util.h`). Fire a coincidence, spin on
-   `tdc_irq_fired` with a bounded loop (see `test_interrupts.c`), and check:
-   the flag is exactly 1 (no interrupt storm), and `IRQ_STATUS` is clear.
+   **Clear `IRQ_STATUS` before enabling anything** — your earlier phases left
+   `COINC` set (hardware records regardless of `IRQ_EN`), and a stale status
+   bit traps the instant the enables align, giving you one interrupt more
+   than you expect. Then enable `IRQ_EN.COINC`, then
+   `set_interrupt_enable(1, IRQ_TDC)` and `set_global_irq_enable(1)` (from
+   `util.h`). Fire a coincidence, spin on `tdc_irq_fired` with a bounded
+   loop (see `test_interrupts.c`), and check: the flag is exactly 1 (no
+   interrupt storm, no stale extra), and `IRQ_STATUS` is clear.
 4. **FIFO threshold interrupt.** `FIFO_THRESH = 4`, `IRQ_EN = FIFO_THRESH`
    only. Generate four events → interrupt fires; drain the FIFO and verify
    the level and your documented re-arm semantics behave as written.
@@ -191,7 +196,7 @@ Phases:
 
 ```sh
 cd /fosic/designs/croc/sw && make all
-cd ../verilator && ./run_verilator.sh --build --run ../sw/bin/test_tdc_irq.hex
+cd ../verilator && ./run_verilator.sh --build --run ../sw/bin/test/test_tdc_irq.hex
 ```
 
 (Rerun `--build` — Task 2 and 3 changed RTL. New files additionally need the
@@ -240,6 +245,12 @@ cd ../verilator && ./run_verilator.sh --build --run ../sw/bin/test_tdc_irq.hex
   output freezes right after "enabling IRQ", look here first.
 - **Clearing the flag but not the cause.** `tdc_irq_fired = 0` in C does not
   make `irq_o` go low. Only the peripheral W1C does.
+- **Stale status firing on enable.** The mirror image: status set by an
+  *earlier* test phase (with interrupts off) traps the moment you enable —
+  your handler runs once more than you counted on. Clear before enable,
+  always.
+- **`printf("%d", …)` prints nothing.** Croc's tiny printf implements only
+  `%x` — format your debug output in hex.
 - **Non-`volatile` flag.** The compiler hoists the flag read out of your wait
   loop and spins forever on a register. `static volatile int`, exactly like
   `test_interrupts.c`.
