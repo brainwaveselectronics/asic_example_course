@@ -1,0 +1,162 @@
+# =============================================================================
+# CI pipeline for the Croc + TDC course repository.
+#
+# This file is teaching material as much as it is infrastructure — read the
+# comments. The companion doc is docs/student/05-ci.md.
+#
+# Design: two tiers.
+#
+#   Tier 0  "docs-and-lint"  — fast (~2 min), runs on GitHub's free hosted
+#           runners on every push and pull request. No docker: pulling the
+#           4.5 GB (compressed) IIC-OSIC-TOOLS image on every push would be
+#           slow and, worse, flaky — Docker Hub limits anonymous pulls to
+#           roughly 10/hour per IP, and hosted runners share IPs. It also
+#           needs no secrets, so pull requests from student forks always get
+#           feedback.
+#
+#   Tier 1  "full-flow"      — the real thing: simulation and synthesis inside
+#           the *pinned* container image, via the exact same script you run
+#           locally (ci/run.sh). Croc's own CI proves this tier can run on
+#           hosted runners too (with disk-cleanup steps — see
+#           croc/.github/actions/free-space), but we target a self-hosted
+#           runner instead: the image is already cached there (no 4.5 GB pull,
+#           no rate limits) and the CPU is faster. Disabled until a runner is
+#           registered — see the `if:` gate below.
+#
+# The single source of truth for *what* the checks do is ci/run.sh. This file
+# only decides *when* and *where* they run. That way "CI is red" can always be
+# reproduced locally with the identical command.
+# =============================================================================
+
+name: CI
+
+on:
+  # Run on every push to any branch (same trigger croc's short-flow uses).
+  push:
+    branches: ['**']
+  # Also on pull requests, so forks of this repo get checks on their PRs.
+  pull_request:
+  # And manually from the Actions tab — useful for the gated full-flow job.
+  workflow_dispatch:
+
+jobs:
+  # ===========================================================================
+  # Tier 0: documentation and lint smoke checks.
+  # Runs on GitHub's free hosted runners ("ubuntu-latest" = a fresh Ubuntu VM
+  # spun up for this job and thrown away afterwards).
+  # ===========================================================================
+  docs-and-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # Check out the repository INCLUDING the croc submodule. We need
+      # croc/docker-compose.yml so ci/run.sh can resolve the pinned image tag,
+      # and relative links into croc/ should resolve for the link checker.
+      # (`submodules: true` fetches croc but not croc's own nested submodules
+      # like the multi-hundred-MB IHP PDK — this tier doesn't need them.)
+      - name: Checkout repository (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      # -----------------------------------------------------------------------
+      # Documentation check: find dead links in our markdown files.
+      # A broken cross-link in a lab handout wastes an entire exercise slot,
+      # so machines check them, not humans.
+      #
+      # This step FAILS the build on a dead link (all six lab sheets exist, so
+      # every cross-link is expected to resolve). External http(s) URLs are
+      # excluded via ci/mlc_config.json — third-party sites go down and
+      # rate-limit independently of us, and a red build must always mean *our*
+      # material broke.
+      # -----------------------------------------------------------------------
+      - name: Check markdown links (docs/, labs/, README)
+        uses: gaurav-nelson/github-action-markdown-link-check@v1
+        with:
+          use-quiet-mode: 'yes'     # only print broken links, not every link
+          folder-path: 'docs, labs' # our material; croc/ is upstream's problem
+          file-path: './README.md'
+          config-file: 'ci/mlc_config.json'
+
+      # -----------------------------------------------------------------------
+      # Lint smoke check: Verilator from the Ubuntu package archive
+      # (Ubuntu 24.04 ships Verilator 5.020). This is NOT the pinned container
+      # toolchain — the container carries a newer Verilator — so treat a pass
+      # here as "no obvious breakage". The authoritative lint is
+      # `ci/run.sh lint` inside the container (Tier 1 / your laptop).
+      # While rtl/ is empty, run.sh prints a notice and passes — by design.
+      # -----------------------------------------------------------------------
+      - name: Install Verilator from apt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends verilator
+          verilator --version
+
+      # CI_RUN_NATIVE=1 tells run.sh to use the host Verilator we just
+      # installed instead of pulling the container image (see ci/run.sh).
+      - name: Lint RTL (host Verilator smoke check)
+        run: CI_RUN_NATIVE=1 ./ci/run.sh lint
+
+  # ===========================================================================
+  # Tier 1: full flow inside the pinned IIC-OSIC-TOOLS container.
+  #
+  # DISABLED until a self-hosted runner is registered: `if: ${{ false }}`
+  # makes GitHub skip the job (it shows up grey, not red). To enable:
+  #   1. Register a runner on a Linux lab machine with docker installed:
+  #      repo Settings -> Actions -> Runners -> New self-hosted runner.
+  #   2. Pre-pull the image once on that machine:  ./ci/run.sh sim
+  #   3. Replace the `if:` line below with, for example, a manual-only gate:
+  #        if: ${{ github.event_name == 'workflow_dispatch' }}
+  #      or delete it entirely to run on every push.
+  #
+  # SECURITY NOTE for the instructor: never let a self-hosted runner execute
+  # workflows from public-fork pull requests — PR code runs arbitrary commands
+  # on your machine. Keep the repo private, or gate this job on
+  # workflow_dispatch / pushes to the main repository only.
+  # ===========================================================================
+  full-flow:
+    if: ${{ false }}  # enable when the self-hosted runner is registered
+    # 'self-hosted' targets any registered self-hosted runner. If you register
+    # several, add a distinguishing label, e.g. [self-hosted, oseda].
+    runs-on: [self-hosted]
+    # Croc's own CI budgets 30 min each for simulation and synthesis on hosted
+    # runners; we run both in one job on faster hardware.
+    timeout-minutes: 90
+
+    steps:
+      # `submodules: recursive` this time: synthesis needs the IHP SG13G2 PDK,
+      # which is a submodule *inside* croc (croc/ihp13/pdk).
+      - name: Checkout repository (with nested submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Exactly the commands you would type locally. If this job goes red,
+      # reproduce it with `./ci/run.sh sim` on any machine with docker —
+      # same pinned image (from croc/docker-compose.yml), same result.
+      - name: Simulation smoke test (build sw + Verilator helloworld)
+        run: ./ci/run.sh sim
+
+      - name: Synthesis check (Yosys, IHP SG13G2)
+        run: ./ci/run.sh synth
+
+      # Keep the evidence: logs, waveforms, and reports are downloadable from
+      # the Actions run page even after the runner cleans up.
+      - name: Upload simulation output
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: simulation-output
+          path: |
+            croc/verilator/croc.log
+            croc/verilator/croc.fst
+
+      - name: Upload synthesis reports
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: synthesis-reports
+          path: |
+            croc/yosys/reports
+            croc/yosys/out

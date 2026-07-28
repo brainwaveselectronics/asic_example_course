@@ -1,0 +1,6 @@
+{
+  "_comment": "Config for the markdown-link-check CI step. External URLs are ignored: they go down, rate-limit, and bot-block independently of our repo, and a red CI must always mean OUR material is broken. Relative links between docs, labs, and croc/ are what the check enforces.",
+  "ignorePatterns": [
+    { "pattern": "^https?://" }
+  ]
+}

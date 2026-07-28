@@ -1,0 +1,8 @@
+# Croc is tracked as a git submodule (see .gitmodules); build outputs below
+*.log
+*.vcd
+*.fst
+build/
+work/
+obj_dir/
+__pycache__/
