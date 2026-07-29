@@ -139,6 +139,16 @@ declares a `` `timescale ``, Verilator stops with `TIMESCALEMOD`.)
 Verilator emits the simulator as `obj_dir/Vtb_tdc_units`. If you call
 `$dumpfile`/`$dumpvars` in the bench you get an FST waveform to inspect.
 
+### 4b. Option B — the same tests in Python (cocotb)
+
+The reference repository carries the same unit tests as **cocotb** benches
+(`croc/rtl/user_domain/cocotb/`, run with `make DUT=tdc_counter` etc. —
+see the [cocotb primer](../docs/student/06-cocotb.md)). For *this* lab the
+SystemVerilog bench remains the deliverable — writing it is how you learn
+the language your RTL is in — but run the Python version once and compare:
+same scenarios, same post-edge sampling discipline, different language.
+From Lab 4 on, you may choose either style for unit-level work.
+
 ### 5. Stress the edge detector
 
 Add one more scenario: an `async_i` pulse **shorter than one clock period**.

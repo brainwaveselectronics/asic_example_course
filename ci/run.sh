@@ -8,6 +8,7 @@
 #
 # Usage:
 #   ci/run.sh lint     Verilator lint of our RTL (file list: LINT_FILES below)
+#   ci/run.sh unit     cocotb unit-test regression (Icarus, Python benches)
 #   ci/run.sh sim      Build croc bare-metal software + Verilator smoke sim
 #   ci/run.sh synth    Yosys synthesis check (IHP SG13G2)
 #
@@ -71,6 +72,7 @@ Usage: ci/run.sh <subcommand>
 
 Subcommands:
   lint    Verilator lint of our RTL (edit LINT_FILES in this script)
+  unit    Run the cocotb unit-test regression (Icarus)
   sim     Build croc software and run the Verilator smoke simulation
   synth   Run the Yosys synthesis check
 
@@ -165,6 +167,19 @@ cmd_lint() {
   echo "[CI][lint] Lint clean."
 }
 
+cmd_unit() {
+  check_croc_checkout
+  local cocotb_dir="${REPO_ROOT}/croc/rtl/user_domain/cocotb"
+  if [[ ! -d "${cocotb_dir}" ]]; then
+    echo "[CI][unit] No cocotb benches yet (${cocotb_dir} missing) — passing."
+    return 0
+  fi
+  command -v iverilog >/dev/null 2>&1 || die "iverilog not found (cocotb track runs on Icarus)"
+  command -v cocotb-config >/dev/null 2>&1 || die "cocotb not found"
+  echo "[CI][unit] cocotb $(cocotb-config --version) on $(iverilog -V 2>/dev/null | head -n1)"
+  make -C "${cocotb_dir}" regression
+}
+
 cmd_sim() {
   check_croc_checkout
 
@@ -208,7 +223,7 @@ cmd_synth() {
 main() {
   local subcmd="${1:-}"
   case "${subcmd}" in
-    lint|sim|synth) ;;
+    lint|unit|sim|synth) ;;
     -h|--help|help|"")
       usage
       [[ -n "${subcmd}" ]] && exit 0 || exit 2

@@ -68,5 +68,20 @@ labs (2026-07-28, image `2025.12`, Verilator 5.042). Ordered by lab. The
 | X.1 | `CHECK_ASSERT(code, cond)` in `sw/lib/inc/util.h` returns `code` from `main` on failure; the testbench reads the return value over JTAG and prints SUCCESS/FAILED plus the code in `croc.log`. | Give each check a unique code (10, 11, ... per phase) — the failing check number is then visible directly in the simulation log, no UART needed. |
 | X.2 | Croc's own peripherals use `wdata & be_mask` (zeroing unwritten byte lanes) in `soc_ctrl_regs.sv`; the course reference design deliberately implements merge semantics instead — both defensible, must be documented. | If a student copies soc_ctrl verbatim, partial-word writes zero the rest of the register; that IS what the reference file does upstream. Discussion point, not a bug. |
 
+## cocotb track (Option B)
+
+| # | Finding | Symptom / detail |
+|---|---------|------------------|
+| C.1 | The image ships **cocotb 2.0.1** — the new major version. Makefile variables renamed: `COCOTB_TOPLEVEL` / `COCOTB_TEST_MODULES` (1.x `TOPLEVEL`/`MODULE` are gone). | Most online tutorials still show the 1.x API; students copying them get silent misconfiguration. The primer warns. |
+| C.2 | cocotb caches the compiled simulator in `SIM_BUILD`; switching DUTs in one directory reruns the OLD DUT. | `RuntimeError: Can not find root handle '<dut>'`. Course Makefile sets `SIM_BUILD = sim_build_$(DUT)`. |
+| C.3 | Icarus enforces the real SV rule that one variable cannot mix continuous and procedural drivers — Verilator tolerated the delay line's behavioral chain (`assign chain[0]` + procedural taps). RTL fixed to all-procedural; both simulators now accept it, full-SoC sim re-verified SUCCESS. | `error: Variable 'chain' cannot be driven by a continuous assignment...`. A genuine portability lesson from running two simulators. |
+| C.4 | `$(PWD)` in a cocotb Makefile breaks under `make -C` (CI): PWD is the *caller's* dir. Use `$(CURDIR)`. | `No rule to make target '.../../tdc_counter.sv'` only when invoked from CI, works interactively — the nasty kind. |
+| C.5 | Test-design insight: with the double-registered sample, `fine_o` always shows the *previous* edge's snapshot — a one-edge "saturation" test can only ever see ~half the taps (max lead = half a period). Hold the event through two edges. | The cocotb saturation test failed on this premise first; quiz-worthy. |
+
+Verified regression: `make regression` (and `./ci/run.sh unit`) — **13 tests
+across 5 DUTs, all pass** on Icarus 13.0 (counter incl. wrap via `-P`
+override, sync-edge scenarios, FIFO vs. `deque` model ×400 random ops,
+comparator vs. one-line model ×500 vectors, delay-line phase sweep).
+
 *(Log continues as later labs are verified — see the per-lab walkthroughs for
 narrative context.)*

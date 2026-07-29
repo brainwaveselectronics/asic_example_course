@@ -120,6 +120,14 @@ clock period in sub-τ steps and check that `fine_o` ramps monotonically
 0 → `NumTaps`; inject artificial bubbles into the encoder input and verify
 your tolerance policy. Self-checking, `PASS` at the end, as always.
 
+**Option B (cocotb, on Icarus):** the phase sweep is arguably *cleaner* in
+Python (`Timer` with picosecond steps, `math.floor` as the model), and the
+Task 7 calibration histogram then reuses the same code with numpy. See
+`croc/rtl/user_domain/cocotb/test_tdc_delay_line.py`. One strictness note
+from the course's own verification run: Icarus rejects mixing continuous
+and procedural drivers on one variable — a real SV rule Verilator lets
+slide (details in the [cocotb primer](../docs/student/06-cocotb.md)).
+
 ### 3. Structural implementation
 
 The `` `ifdef `` split means Verilator never sees the structural branch (so

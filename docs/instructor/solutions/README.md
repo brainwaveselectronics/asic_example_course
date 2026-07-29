@@ -7,7 +7,9 @@ about. Reference code lives here in two forms:
 
 - `code/` — a mirror of every file the labs add or modify, in its
   croc-relative location (e.g. `code/rtl/user_domain/user_tdc.sv` belongs at
-  `croc/rtl/user_domain/user_tdc.sv`).
+  `croc/rtl/user_domain/user_tdc.sv`). Includes the cocotb Option-B benches
+  (`code/rtl/user_domain/cocotb/`, 13 tests / 5 DUTs, run via
+  `./ci/run.sh unit` — findings-log section "cocotb track").
 - `croc-changes.patch` — one `git diff` over the croc submodule covering the
   *modifications* to existing croc files (`user_pkg.sv`, `user_domain.sv`,
   `Bender.yml`). Apply with `git -C croc apply

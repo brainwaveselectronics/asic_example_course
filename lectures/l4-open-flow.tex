@@ -202,6 +202,31 @@ ci/run.sh synth   # Yosys synthesis check (IHP SG13G2)
   \labref{Lab 3}
 \end{frame}
 
+\begin{frame}[fragile]{cocotb: Python Testbenches (Option B)}
+  \begin{itemize}
+    \item Testbench = Python module; RTL compiles unchanged in the
+          simulator (Icarus Verilog here), driven via the standard VPI
+          interface\footnote{\tiny cocotb project,
+          \texttt{https://www.cocotb.org} --- the container ships cocotb
+          2.0.1 with Icarus Verilog 13.0; see
+          \repofile{docs/student/06-cocotb.md}.}
+    \item Reference models become one-liners --- the Lab 4 wrap-correct
+          distance check, randomized against 500 vectors:
+  \end{itemize}
+\begin{lstlisting}[language=Python]
+def model(a, b, win):
+    return min((a-b) % 2**28, (b-a) % 2**28) <= win
+\end{lstlisting}
+  \begin{itemize}
+    \item Course policy: the SV bench of Lab 2 stays mandatory (language
+          craft); from Lab 4 on, either style counts
+    \item Not a detour: Tiny Tapeout's submission template tests tiles
+          with cocotb\footnote{\tiny
+          \texttt{https://tinytapeout.com/guides/testing/}}
+  \end{itemize}
+  \labref{Labs 2, 4, 7}
+\end{frame}
+
 % =========================================================================
 \section{Croc Anatomy}
 % =========================================================================
@@ -602,6 +627,10 @@ croc/
     \bibitem{bender} PULP Platform, \emph{Bender},
       \url{https://github.com/pulp-platform/bender}.
     \bibitem{tt} \emph{Tiny Tapeout}, \url{https://tinytapeout.com}.
+    \bibitem{cocotb} \emph{cocotb: coroutine-based cosimulation testbench},
+      \url{https://www.cocotb.org}, docs \url{https://docs.cocotb.org}.
+    \bibitem{icarus} S. Williams, \emph{Icarus Verilog},
+      \url{http://iverilog.icarus.com}.
     \bibitem{swisschips} \emph{SwissChips} initiative (CSEM/EPFL/ETH,
       SERI-funded), \url{https://swisschips.ethz.ch}.
     \bibitem{kaeslin} H. Kaeslin, \emph{Digital Integrated Circuit Design:

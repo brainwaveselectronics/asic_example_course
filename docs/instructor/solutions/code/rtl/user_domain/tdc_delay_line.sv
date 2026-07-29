@@ -57,8 +57,11 @@ module tdc_delay_line #(
   assign tap = chain[NumTaps:1];
 `else
   // Behavioral (simulation): transport-delay chain, needs --timing.
+  // All drivers of `chain` are procedural: mixing a continuous assignment
+  // (bit 0) with procedural taps on one variable is illegal SV - Verilator
+  // tolerates it, Icarus (cocotb track) correctly rejects it.
   logic [NumTaps:0] chain;
-  assign chain[0] = event_i;
+  always @(event_i) chain[0] <= event_i;
   for (genvar k = 0; k < NumTaps; k++) begin : gen_chain
     always @(chain[k]) chain[k+1] <= #(TapDelayNs) chain[k];
   end

@@ -197,6 +197,7 @@ extension specified as a draft (v0.2) section of the spec.
 | [docs/design/tdc-spec.md](docs/design/tdc-spec.md) | **Canonical TDC specification**: register map, behavior, interfaces, and the lab progression. The single source of truth. |
 | [docs/student/04-tdc-theory.md](docs/student/04-tdc-theory.md) | TDC and PET theory: why coincidence timing works, what a real coincidence window looks like, and where fine (delay-line / Vernier) interpolation would come in. |
 | [lectures/README.md](lectures/README.md) | **Lecture series**: eight Beamer decks — ASIC basics, technology & PDK, commercial EDA, our open stack, synthesis, backend, signoff, production — cross-referenced to the labs. |
+| [docs/student/06-cocotb.md](docs/student/06-cocotb.md) | **cocotb primer (Option B)**: Python testbenches for the unit level — reference models, the course Makefile, and the pitfalls already found for you. |
 
 Student-facing background documents live under `docs/student/` and are
 referenced from the labs where you need them. Upstream references worth

@@ -119,6 +119,14 @@ check, self-checking as always:
 3. **Wrap case:** e.g. `t0 = 8'hFE`, `t1 = 8'h03` → true distance 5, not 251.
 4. The boundary: distance exactly `WINDOW` (spec says ≤, so it counts).
 
+**Option B (cocotb):** this comparator is the poster child for Python
+testbenches — the reference model is one line
+(`min((a-b) % 2**W, (b-a) % 2**W) <= win`), which buys you hundreds of
+randomized vectors against the model for free. See
+[the cocotb primer](../docs/student/06-cocotb.md) and
+`croc/rtl/user_domain/cocotb/test_tdc_coinc_check.py`. Either style is an
+accepted deliverable from this lab on.
+
 ### 2. Implement coincidence and interrupt logic
 
 Extend `user_tdc.sv` (a separate `tdc_coinc.sv` is fine too — if you add a

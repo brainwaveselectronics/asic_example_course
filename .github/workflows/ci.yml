@@ -135,6 +135,9 @@ jobs:
       # Exactly the commands you would type locally. If this job goes red,
       # reproduce it with `./ci/run.sh sim` on any machine with docker —
       # same pinned image (from croc/docker-compose.yml), same result.
+      - name: cocotb unit-test regression (Icarus)
+        run: ./ci/run.sh unit
+
       - name: Simulation smoke test (build sw + Verilator helloworld)
         run: ./ci/run.sh sim
 
