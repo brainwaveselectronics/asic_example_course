@@ -23,9 +23,13 @@ about. Reference code lives here in two forms:
 > cannot see) **before** the course starts. Checkpoint questions are
 > deliberately *not* answered here, so sign-off discussions stay meaningful.
 
-**Start with [findings-log.md](findings-log.md)** — every pitfall and
-interesting fact from the run, in one grep-able table, keyed by the symptom
-a student will actually show you.
+**For a sequential review, start with [run-through.md](run-through.md)** —
+all seven labs in order: solution files, exact commands, and the verified
+result at every step, in one document.
+
+**For debugging support, start with [findings-log.md](findings-log.md)** —
+every pitfall and interesting fact from the run, in one grep-able table,
+keyed by the symptom a student will actually show you.
 
 ## Walkthroughs
 
