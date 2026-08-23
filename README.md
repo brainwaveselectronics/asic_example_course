@@ -36,7 +36,7 @@ follow it.
 ## Why this course exists
 
 Chip design education has traditionally been locked behind commercial EDA
-licenses and NDA-restricted process kits. That changed:
+licenses and NDA-restricted process kits. That has changed:
 
 - The **[SwissChips Initiative](https://swisschips.ethz.ch)** (jointly led by
   CSEM, EPFL and ETH, funded by the State Secretariat for Education, Research
@@ -54,9 +54,9 @@ licenses and NDA-restricted process kits. That changed:
   deliberately making the approach *"transferable to other universities and
   training programs."*
 
-This repository takes them up on that offer. It is a teaching lab developed at
-**OST — Ostschweizer Fachhochschule (Rapperswil)** for students at a university
-of applied sciences: same container, same tools, same PDK, and same SoC as the
+This repository takes them up on that offer. It is a teaching lab developed for
+**OST — Ostschweizer Fachhochschule (Rapperswil)** students: same container, 
+same tools, same PDK, and same SoC as the
 ETH course, but organized around one concrete, physically motivated peripheral
 (a PET coincidence TDC) that grows lab by lab from two flip-flops into a
 tapeout-ready block. Students who finish the course have touched every stage a
