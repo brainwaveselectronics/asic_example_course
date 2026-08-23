@@ -318,7 +318,7 @@ sg13g2_mux2_1 u_mux (.A0(b), .A1(a), .S(sel), .X(y));
 
 \begin{frame}{Eight phases, two loops}
   \begin{center}
-  \begin{tikzpicture}[node distance=5mm and 4mm]
+  \begin{tikzpicture}[node distance=7mm and 4mm]
     \node[stage] (spec)   {Specification};
     \node[stage, right=of spec]   (rtl)    {RTL design};
     \node[stage, right=of rtl]    (verif)  {Verification};
@@ -335,7 +335,7 @@ sg13g2_mux2_1 u_mux (.A0(b), .A1(a), .S(sel), .X(y));
     \draw[flow] (signoff) -- (fab);
     \draw[flow] (fab) -- (bring);
     \draw[flow, dashed] (verif.north) to[bend right=25] node[above, font=\tiny] {bugs} (rtl.north);
-    \draw[flow, dashed] (signoff.south) to[bend left=20] node[below, font=\tiny] {timing/DRC fails: iterate} (bring.south east);
+    \draw[flow, dashed] (signoff.north west) to[bend left=1] node[below, font=\tiny] {timing/DRC fails: iterate} (rtl.south east);
   \end{tikzpicture}
   \end{center}
   \begin{itemize}
