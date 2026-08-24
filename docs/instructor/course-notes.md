@@ -1,8 +1,7 @@
 # Course Notes — Pedagogy, Alignment, Licensing, Costs
 
 Working material for the Lehrkonzept: why this course is built the way it is,
-what it costs, whose work it builds on, and how to assess it. Companion to the
-[instructor learning path](../../docs/instructor/learning-path.md); the technical
+what it costs, whose work it builds on, and how to assess it. The technical
 ground truth is the [TDC spec](../../docs/design/tdc-spec.md).
 
 ## Pedagogical rationale: one meaningful peripheral on a working SoC
@@ -110,8 +109,8 @@ seat is a student's own laptop.
 | CI / reproducibility | Free GitHub-hosted runners; full flow fits croc's proven 180-min budget (optional self-hosted runner as accelerator, CHF 0 with existing hardware) | Generally impossible off-site under license terms |
 | Silicon (capstone) | Tiny Tapeout IHP tile ~USD 150–300 incl. chip + demo board; extra tiles ~USD 50 | Conventional MPW blocks: orders of magnitude more, plus export/NDA logistics |
 
-One-time instructor cost: the 2–3 week ramp in the
-[learning path](../../docs/instructor/learning-path.md).
+One-time instructor cost: a 2–3 week instructor ramp-up before the first
+course run.
 
 ## Assessment ideas per lab
 

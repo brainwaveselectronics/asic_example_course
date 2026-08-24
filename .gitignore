@@ -13,3 +13,6 @@ __pycache__/
 *.toc
 *.vrb
 *.out
+
+# Instructor-private ramp-up plan: kept local, deliberately not in the repo
+docs/instructor/learning-path.md
